@@ -40,29 +40,28 @@
   <div class="row">
     <input type="file" id="file" accept=".csv,text/csv">
     <button id="go" disabled>Upload samples</button>
-    <button id="demo" class="ghost" disabled>Add example wastewater data (version 2)</button>
   </div>
 
-  <h2>SARS-CoV-2 lineages (sequencing)</h2>
+  <h2>Lineages and flu clades (sequencing)</h2>
   <p>Lineage shares for each sample, as estimated by <b>Freyja</b> from sequencing reads. One row per lineage, with a header row:</p>
-  <p><code>date,site,lineage,abundance</code></p>
+  <p><code>date,site,lineage,abundance</code> &nbsp;or&nbsp; <code>date,site,lineage,abundance,pathogen</code></p>
+  <p><code>pathogen</code> is optional: <code>sars2</code> (SARS-CoV-2, the default) or <code>fluA</code> (influenza A; put the Nextstrain clade or subclade, such as <code>K</code> or <code>J.2</code>, in the lineage column).</p>
   <p><code>abundance</code> is a fraction from 0 to 1, as Freyja reports it; a sample's rows should add up to about 1. Freyja's <code>aggregate</code> output lists a sample's lineages and abundances on one line, separated by spaces: put each pair on its own row here, with that sample's date and site.</p>
   <textarea id="lcsv" spellcheck="false" placeholder="date,site,lineage,abundance&#10;2026-10-12,tempe-campus,XFG,0.41&#10;2026-10-12,tempe-campus,LP.8.1,0.37&#10;2026-10-12,tempe-campus,NB.1.8.1,0.18"></textarea>
   <div class="row">
     <input type="file" id="lfile" accept=".csv,text/csv">
     <button id="lgo" disabled>Upload lineages</button>
-    <button id="ldemo" class="ghost" disabled>Add example lineage data (version 2)</button>
   </div>
 
   <div id="log">Ready.</div>
-  <p><a href="./#dashboard">Open the dashboard</a></p>
+  <p><a href="./#home">Open the dashboard</a> · Example data for demos: <a href="demo-data.html">Refresh demo data</a></p>
 </main>
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js?v=5"></script>
-<script src="wastewater-config.js?v=5"></script>
+<script src="wastewater-config.js?v=6"></script>
 <script>
 const $ = id => document.getElementById(id);
 const log = m => { $("log").textContent = m; };
@@ -104,33 +103,13 @@ function parseCsv(text) {
   return { docs, errors };
 }
 
-// Example data: quiet baselines, with a few planted surges that line up with the symptom examples in seed.html.
-function buildDemo() {
-  let seed = 11; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const base = { sars2: 8000, fluA: 2500, fluB: 1500, rsv: 1800, noro: 20000, rota: 900, salm: 600, crypto: 60 };
-  const surge = { "tempe-hassayampa|noro": 6, "tempe-campus|noro": 3, "dtphx-campus|fluA": 4, "west-campus|salm": 3.5 };
-  const out = [];
-  // Samples every 3 days. Surges start about 9 days ago at half strength and build to their
-  // peak today, so wastewater rises several days before the matching symptom reports in seed.html.
-  for (let ago = 0; ago <= 36; ago += 3) {
-    for (const s of WW_SITES) for (const t of WW_TARGETS) {
-      const m = surge[s.id + "|" + t.id] || 1;
-      const f = ago <= 9 ? 1 + (m - 1) * (1 - ago / 18) : 1;
-      const nonDetect = t.category !== "viral" && f === 1 && rand() < 0.15;   // bacteria and parasites are often not detected
-      out.push({ site: s.id, target: t.id, date: isoDate(ago),
-        copiesPerL: nonDetect ? 0 : Math.round(base[t.id] * f * (0.75 + 0.5 * rand())),
-        pmmovPerL: Math.round(1e6 * (0.7 + 0.6 * rand())),
-        submittedAt: new Date().toISOString(), demo: true });
-    }
-  }
-  return out;
-}
+// (Example data now comes from demo-data.html.)
 
 // ---------- SARS-CoV-2 lineages ----------
 // Example data carries a version in its id, so a new version uploads even if the old one is still stored.
 // The dashboard keeps only the newest sample for each site and date.
 const LINEAGE_DEMO_VERSION = 2;
-const lineageId = d => (d.demo ? "demo-v" + LINEAGE_DEMO_VERSION + "_" : "") + d.date + "_" + d.site;
+const lineageId = d => (d.demo ? "demo-v" + LINEAGE_DEMO_VERSION + "_" : "") + d.date + "_" + d.site + (d.pathogen && d.pathogen !== "sars2" ? "_" + d.pathogen : "");
 
 // Long CSV (one row per lineage) -> one document per site + date.
 function parseLineageCsv(text) {
@@ -138,16 +117,18 @@ function parseLineageCsv(text) {
   text.split(/\r?\n/).forEach((raw, i) => {
     const line = raw.trim(), lineNo = i + 1;
     if (!line || (lineNo === 1 && /^date\s*,/i.test(line))) return;
-    const [date, site, lineage, abundance] = line.split(",").map(x => x.trim().replace(/^"|"$/g, ""));
+    const [date, site, lineage, abundance, pathogenRaw] = line.split(",").map(x => x.trim().replace(/^"|"$/g, ""));
+    const pathogen = pathogenRaw || "sars2";
     const f = Number(abundance);
     const bad = !isRealDate(date) ? "date must be a real date written YYYY-MM-DD"
       : date > isoDate(0) ? "date is in the future"
       : !SITES.has(site) ? "unknown site '" + site + "'"
       : !/^[A-Za-z0-9._-]{1,40}$/.test(lineage || "") ? "lineage name must be letters, numbers, dots or dashes"
-      : !(abundance !== "" && Number.isFinite(f) && f >= 0 && f <= 1) ? "abundance must be a fraction from 0 to 1" : null;
+      : !(abundance !== "" && Number.isFinite(f) && f >= 0 && f <= 1) ? "abundance must be a fraction from 0 to 1"
+      : !["sars2", "fluA", "fluB"].includes(pathogen) ? "pathogen must be sars2, fluA or fluB" : null;
     if (bad) { errors.push("Line " + lineNo + ": " + bad); return; }
-    const key = date + "|" + site;
-    if (!groups.has(key)) groups.set(key, { site, date, lineages: [], lines: [] });
+    const key = date + "|" + site + "|" + pathogen;
+    if (!groups.has(key)) groups.set(key, { site, date, pathogen, lineages: [], lines: [] });
     const g = groups.get(key);
     g.lineages.push({ lineage, share: f }); g.lines.push(lineNo);
   });
@@ -156,46 +137,14 @@ function parseLineageCsv(text) {
     const total = g.lineages.reduce((a, x) => a + x.share, 0);
     if (total < 0.5 || total > 1.05) { errors.push("Lines " + g.lines.join(", ") + ": abundances for " + g.site + " on " + g.date + " add up to " + total.toFixed(2) + " (expected about 1)"); return; }
     if (g.lineages.length > 40) { errors.push("Lines " + g.lines[0] + "\u2013: more than 40 lineages in one sample"); return; }
-    docs.push({ site: g.site, date: g.date, lineages: g.lineages, submittedAt: new Date().toISOString() });
+    docs.push({ site: g.site, date: g.date, lineages: g.lineages, submittedAt: new Date().toISOString(), ...(g.pathogen !== "sars2" ? { pathogen: g.pathogen } : {}) });
   });
   return { docs, errors };
 }
 
-// Example lineage data: weekly samples for 8 weeks at 4 sites. XFG reaches Tempe first and
-// takes over fast; Downtown follows more slowly and has more minor lineages; West Valley is
-// mid-takeover now; Polytechnic keeps a different, stable mix (a separate introduction).
-// Each site has its own starting mix and speed, as real sites would.
-function buildLineageDemo() {
-  let seed = 23; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const SITES = {
-    //               week XFG hits half its max, takeover speed, max XFG share, starting mix, minor lineages (shown as Other)
-    "tempe-campus": { mid: 3.5, speed: 1.8, max: 0.85, mix: { "LP.8.1": 0.55, "NB.1.8.1": 0.27, "XEC": 0.18 }, minor: { "BA.2.86": 0.04 } },
-    "dtphx-campus": { mid: 5.0, speed: 0.9, max: 0.70, mix: { "LP.8.1": 0.38, "NB.1.8.1": 0.32, "XEC": 0.30 }, minor: { "BA.2.86": 0.05, "KP.3.1.1": 0.05 } },
-    "west-campus":  { mid: 6.5, speed: 1.2, max: 0.65, mix: { "LP.8.1": 0.68, "NB.1.8.1": 0.20, "XEC": 0.12 }, minor: { "BA.2.86": 0.03 } },
-    "poly-campus":  { mid: 99,  speed: 1.0, max: 0,    mix: { "NB.1.8.1": 0.58, "LP.8.1": 0.30, "XEC": 0.12 }, minor: { "BA.2.86": 0.04 } },
-  };
-  const out = [];
-  for (const [site, c] of Object.entries(SITES)) {
-    const minorTotal = Object.values(c.minor).reduce((a, b) => a + b, 0);
-    for (let w = 0; w < 8; w++) {
-      const ago = (7 - w) * 7;
-      const xfg = c.max / (1 + Math.exp(-(w - c.mid) * c.speed));                 // logistic takeover
-      const rest = 1 - xfg - minorTotal;
-      const lineages = [{ lineage: "XFG", share: xfg }];
-      for (const k in c.mix) lineages.push({ lineage: k, share: rest * c.mix[k] * (0.85 + 0.3 * rand()) });
-      for (const k in c.minor) lineages.push({ lineage: k, share: c.minor[k] });
-      const total = lineages.reduce((a, x) => a + x.share, 0);
-      out.push({ site, date: isoDate(ago), demo: true, submittedAt: new Date().toISOString(),
-        // Freyja shares usually add up to a bit under 1 (some reads aren't assigned): scale to 0.97.
-        lineages: lineages.filter(x => x.share >= 0.005).map(x => ({ lineage: x.lineage, share: Math.round(1000 * x.share / total * 0.97) / 1000 })) });
-    }
-  }
-  return out;
-}
-
 // ---------- Firebase setup and sign-in ----------
 let db = null, auth = null;
-function setButtons(enabled) { ["go", "demo", "lgo", "ldemo"].forEach(id => { $(id).disabled = !enabled; }); }
+function setButtons(enabled) { ["go", "lgo"].forEach(id => { $(id).disabled = !enabled; }); }
 
 (function start() {
   const c = window.FIREBASE_CONFIG;
@@ -265,7 +214,6 @@ $("go").addEventListener("click", () => {
   if (!docs.length) return log("No rows found.");
   upload(docs);
 });
-$("demo").addEventListener("click", () => upload(buildDemo()));
 
 $("lfile").addEventListener("change", e => { const f = e.target.files[0]; if (f) f.text().then(t => { $("lcsv").value = t; }); });
 $("lgo").addEventListener("click", () => {
@@ -274,7 +222,6 @@ $("lgo").addEventListener("click", () => {
   if (!docs.length) return log("No rows found.");
   upload(docs, "lineages", lineageId);
 });
-$("ldemo").addEventListener("click", () => upload(buildLineageDemo(), "lineages", lineageId));
 </script>
 </body>
 </html>

@@ -18,153 +18,107 @@
   CAMPUS SENTINEL — syndromic surveillance for a university campus network
   -----------------------------------------------------------------------
   Written in plain HTML + CSS + JavaScript. No frameworks, no build step.
-  The file has three parts:
-    1. <style>   how it looks (colors are "tokens" defined once at the top)
-    2. HTML      the three screens: Report, Dashboard, Method
+  Shared with the other pages: app.css (look), campus-config.js (campuses, residences,
+  map coordinates), wastewater-config.js, playbook.json (advice and its sources),
+  session.js (the database connection), lab-config.js + lab-core.js (lab rules), demo-data.js.
+  No sign-in and no roles: everyone sees the same pages. The lab portal (lab.html) and
+  follow-ups (followups.html) are separate staff pages linked from the footer.
+  This file has three parts:
+    1. <style>   styles for this page only
+    2. HTML      the screens: Home (campus tiles), Campus page (AI briefing, personal
+                 guidance, map, signals), Report, Data (tabbed dashboard and export),
+                 Live demo, How it works
     3. <script>  the logic, split into numbered sections:
                  1 Config (campuses, residences, symptoms)
                  2 Classifier (symptoms -> syndrome + pathogen category)
                  3 Cluster detection (who is sick, where, how many)
                  4 Data storage (Firebase Firestore database)
                  5 Survey form
-                 6 Dashboard rendering (6b: research export, 6c: guidance)
-                 7 Startup
+                 6 Dashboard rendering (6b: research export, 6c: campus pages and AI guidance,
+                   6d: follow-up email)
+                 7 Startup (which page to show for the address)
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <!-- Leaflet: the map library used for the wastewater map -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="app.css?v=1">
 <style>
-  /* ---------- Design tokens (light theme) ---------- */
-  :root {
-    --bg: #F6F4F5;
-    --surface: #FFFFFF;
-    --surface-2: #EFEAEC;
-    --ink: #1F1A1C;
-    --ink-2: #5E5459;
-    --line: #DDD5D9;
-    --accent: #8C1D40;       /* maroon */
-    --accent-ink: #FFFFFF;
-    --gold: #FFC627;
-    --gold-ink: #3A2C00;
-    --alert: #B8330C;  --alert-bg: #FCEBE4;
-    --watch: #8A5D00;  --watch-bg: #FFF3D1;
-    --ok: #2F7A4F;     --ok-bg: #E4F3EA;
-    /* one color per syndrome, used in chart, chips and heat map */
-    --s-ili: #6B46C1;
-    --s-resp: #2B6CB0;
-    --s-gi: #0F766E;
-    --s-skin: #B7791F;
-    --s-neuro: #C53030;
-    --s-other: #8A8286;
-    /* SARS-CoV-2 lineage colors: categorical slots in fixed order, checked for color-blind safety */
-    --l1: #2a78d6; --l2: #eb6834; --l3: #1baf7a; --l4: #eda100; --l5: #6250d6; --l-other: #A9A3A6;
-    --f-display: "Archivo", "Arial Narrow", system-ui, sans-serif;
-    --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-    --f-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  }
-  /* ---------- Dark theme: only the tokens change ---------- */
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      color-scheme: dark;
-      --bg: #151113; --surface: #1F1A1C; --surface-2: #2A2326; --ink: #F2EDEF; --ink-2: #B5ABB0; --line: #3B3337;
-      --accent: #E57A99; --accent-ink: #1A0A10; --gold: #FFC627; --gold-ink: #3A2C00;
-      --alert: #FF8B66; --alert-bg: #3B1F16; --watch: #F2C14E; --watch-bg: #372D12; --ok: #71CF99; --ok-bg: #173226;
-      --s-ili: #A78BFA; --s-resp: #63A4E8; --s-gi: #2DD4BF; --s-skin: #E0B04F; --s-neuro: #F87171; --s-other: #A0979B;
-      --l1: #3987e5; --l2: #d95926; --l3: #199e70; --l4: #c98500; --l5: #9085e9; --l-other: #6E676B;
-    }
-  }
-  :root[data-theme="dark"] {
-    color-scheme: dark;
-    --bg: #151113; --surface: #1F1A1C; --surface-2: #2A2326; --ink: #F2EDEF; --ink-2: #B5ABB0; --line: #3B3337;
-    --accent: #E57A99; --accent-ink: #1A0A10; --gold: #FFC627; --gold-ink: #3A2C00;
-    --alert: #FF8B66; --alert-bg: #3B1F16; --watch: #F2C14E; --watch-bg: #372D12; --ok: #71CF99; --ok-bg: #173226;
-    --s-ili: #A78BFA; --s-resp: #63A4E8; --s-gi: #2DD4BF; --s-skin: #E0B04F; --s-neuro: #F87171; --s-other: #A0979B;
-      --l1: #3987e5; --l2: #d95926; --l3: #199e70; --l4: #c98500; --l5: #9085e9; --l-other: #6E676B;
-  }
+  /* Shared look (tokens, header, panels, tables, forms) is in app.css. Below: this page only. */
 
-  /* ---------- Base ---------- */
-  * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  [hidden] { display: none !important; }
-  img { max-width: 100%; }
-  body {
-    background: var(--bg); color: var(--ink);
-    font: 15px/1.55 var(--f-body);
-    margin: 0;
-    padding: env(safe-area-inset-top, 0px) 16px calc(84px + env(safe-area-inset-bottom, 0px));
-  }
-  .wrap { max-width: 980px; margin: 0 auto; }
-  h1, h2, h3 { font-family: var(--f-display); font-stretch: 85%; line-height: 1.15; margin: 0; text-wrap: balance; }
-  h2 { font-size: 1.5rem; font-weight: 800; }
-  h3 { font-size: 1.05rem; font-weight: 700; }
-  p { margin: 0; }
-  .muted { color: var(--ink-2); }
-  .mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
-  .eyebrow { font: 500 0.72rem/1.2 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); }
-  button, input, select { font: inherit; color: inherit; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-  /* ---------- App header ---------- */
-  .appbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-block: 20px 14px; border-bottom: 1px solid var(--line); }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .mark { width: 40px; height: 40px; border-radius: 10px; background: var(--accent); display: grid; place-items: center; flex: none; }
-  .mark svg { width: 24px; height: 24px; }
-  .brand h1 { font-size: 1.6rem; font-weight: 800; letter-spacing: -0.01em; }
-  .brand .sub { font-size: 0.82rem; color: var(--ink-2); }
-  .tag { font: 500 0.72rem/1 var(--f-mono); background: var(--gold); color: var(--gold-ink); padding: 6px 8px; border-radius: 4px; }
-
-  /* ---------- Bottom tab bar (feels native when saved to the iOS home screen) ---------- */
-  .tabbar {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
-    background: var(--surface); border-top: 1px solid var(--line);
-    padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px));
-  }
-  .tabbar .inner { max-width: 520px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-  .tabbar button {
-    background: none; border: 0; padding: 6px 4px; border-radius: 8px; cursor: pointer;
-    display: grid; justify-items: center; gap: 2px; font-size: 0.75rem; font-weight: 500; color: var(--ink-2);
-  }
-  .tabbar button svg { width: 22px; height: 22px; }
-  .tabbar button[aria-selected="true"] { color: var(--accent); background: var(--surface-2); }
-
-  main { padding-block: 22px; display: grid; gap: 22px; }
-  .screen { display: grid; gap: 22px; }
-  .banner { padding: 10px 12px; border-radius: 8px; background: var(--watch-bg); color: var(--ink); font-size: 0.88rem; border: 1px solid var(--line); }
-
+  body[data-view="report"] #modeBanner, body[data-view="method"] #modeBanner { display: none; }
+  /* ---------- Home: campus tiles ---------- */
+  .hello { display: grid; gap: 6px; }
+  .hello h2 { font-size: clamp(1.4rem, 4vw, 1.9rem); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+  .tile { display: grid; gap: 8px; align-content: start; min-height: 168px; padding: 16px 18px; border-radius: 14px; color: inherit; text-decoration: none;
+    background: var(--surface); border: 1px solid var(--line); border-top: 6px solid var(--ok); transition: transform .12s ease, box-shadow .12s ease; }
+  .tile:hover, .tile:focus-visible { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0,0,0,0.10); }
+  .tile.level-watch { border-top-color: var(--watch); } .tile.level-alert { border-top-color: var(--alert); background: var(--alert-bg); }
+  .tile-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .tile-top .eyebrow { font-size: 0.95rem; color: var(--ink); }
+  .tile-line { font: 700 1.15rem/1.25 var(--f-display); font-stretch: 90%; }
+  .tile-go { margin-top: auto; font-weight: 600; color: var(--accent); font-size: 0.9rem; }
+  .status-pill { font: 600 0.76rem var(--f-mono); padding: 4px 10px; border-radius: 999px; background: var(--ok); color: #FFFFFF; white-space: nowrap; }
+  .status-pill.s-watch { background: var(--watch); } .status-pill.s-alert { background: var(--alert); }
+  .action-card { color: inherit; text-decoration: none; border-left: 5px solid var(--accent); }
+  /* ---------- Campus page ---------- */
+  .campus-head { display: grid; gap: 6px; }
+  .back { font-size: 0.9rem; color: var(--ink-2); text-decoration: none; }
+  .campus-title { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+  .campus-title h2 { font-size: clamp(1.6rem, 5vw, 2.3rem); }
+  .ai-tag { display: inline-flex; align-items: center; gap: 6px; font: 600 0.76rem var(--f-mono); padding: 4px 10px; border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent), #B4366A); color: #FFFFFF; }
+  .ai-tag::before { content: "\2726"; }
+  .ai-tag.rules { background: var(--surface-2); color: var(--ink-2); }
+  .ai-tag.rules::before { content: "\2261"; }
+  .brief { border-top: 4px solid var(--accent); display: grid; gap: 12px; }
+  .brief h3 { font-size: 1.35rem; }
+  .happening { margin: 0; padding-left: 1.1em; display: grid; gap: 6px; }
+  .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .setting { background: var(--surface-2); border-radius: 10px; padding: 12px 14px; display: grid; gap: 6px; align-content: start; }
+  .setting p { font-size: 0.93rem; }
+  .setting-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 0.86rem; }
+  .setting-name svg { width: 18px; height: 18px; color: var(--accent); flex: none; }
+  .care { background: var(--alert-bg); border-left: 4px solid var(--alert); padding: 10px 12px; border-radius: 6px; font-size: 0.9rem; }
+  .ev-row { display: inline-flex; flex-wrap: wrap; gap: 3px; vertical-align: 1px; }
+  .setting .ev-row { justify-self: start; }
+  .ev-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; margin-left: 2px; border-radius: 6px;
+    background: var(--surface); border: 1px solid var(--line); font: 600 0.7rem var(--f-mono); color: var(--ink-2); text-decoration: none; vertical-align: 1px; }
+  .ev-chip::before { content: "E"; opacity: .6; }
+  .ev-chip:hover { border-color: var(--accent); color: var(--accent); }
+  .brief-foot summary { cursor: pointer; color: var(--ink-2); font-size: 0.88rem; }
+  .facts { display: grid; gap: 6px; padding-left: 1.6em; margin: 10px 0; font-size: 0.88rem; }
+  .facts li::marker { content: "E" counter(list-item) "  "; font: 600 0.75rem var(--f-mono); color: var(--ink-2); }
+  .facts li.flash { background: var(--watch-bg); border-radius: 4px; }
+  .answer { display: grid; gap: 10px; margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .answer .ai-tag, .brief .ai-tag { justify-self: start; }
+  .actions { display: grid; gap: 10px; padding-left: 1.3em; margin: 0; }
+  .actions li { display: grid; gap: 2px; }
+  .campus-map { height: 380px; }
+  .ww-sq { display: block; width: 14px; height: 14px; border: 2px solid #FFFFFF; box-shadow: 0 0 0 1px rgba(0,0,0,.35); transform: rotate(45deg); }
+  .sq { width: 11px; height: 11px; display: inline-block; background: var(--ink-2); transform: rotate(45deg); }
+  .signal-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+  .sig { display: grid; grid-template-columns: 9.5rem 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); align-items: start; font-size: 0.93rem; }
+  .sig:first-child { border-top: 0; }
+  .sig .pill { justify-self: start; }
+  @media (max-width: 520px) { .sig { grid-template-columns: 1fr; gap: 4px; } }
+  /* ---------- Follow-up after a report ---------- */
+  .followup { background: var(--surface-2); border-radius: 10px; padding: 14px; display: grid; gap: 10px; }
+  .followup input[type=email] { max-width: 360px; }
+  .seg2 { display: inline-flex; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); }
+  .seg2 button { border: 0; background: none; color: var(--ink-2); border-radius: 999px; padding: 5px 12px; min-height: 32px; font: 500 0.82rem var(--f-body); cursor: pointer; }
+  .seg2 button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+  /* The cluster cards use class "alert", and so do alert badges: keep badges small. */
+  .badge.alert, .subtabs .badge { padding: 3px 6px; display: inline-block; border: 0; border-radius: 999px; animation: none; }
+  .badge.alert { background: var(--alert); color: #FFFFFF; }
   /* ---------- Survey form ---------- */
   .form { display: grid; gap: 18px; }
-  fieldset { border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 16px; margin: 0; display: grid; gap: 12px; min-width: 0; }
-  legend { font: 700 1.02rem/1.2 var(--f-display); font-stretch: 85%; padding: 0 6px; }
-  .hint { font-size: 0.84rem; color: var(--ink-2); }
-  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-  label.field { display: grid; gap: 4px; font-size: 0.88rem; font-weight: 500; }
-  select, input[type="date"], input[type="number"] {
-    width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-height: 44px;
-  }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  .chip-toggle { position: relative; }
-  .chip-toggle input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-  .chip-toggle span {
-    display: inline-block; padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 0.88rem;
-    background: var(--bg); user-select: none; min-height: 38px;
-  }
-  .chip-toggle input:checked + span { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-  .chip-toggle input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
   .sym-group { display: grid; gap: 6px; }
   .sym-group .eyebrow { margin-top: 2px; }
   .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .seg .chip-toggle span { width: 100%; text-align: center; border-radius: 8px; }
-  .check { display: flex; gap: 10px; align-items: flex-start; font-size: 0.9rem; }
-  .check input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); flex: none; }
-  .btn {
-    background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 14px 18px;
-    font-weight: 600; font-size: 1rem; cursor: pointer; min-height: 48px;
-  }
-  .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
-  .btn.ghost { background: var(--surface-2); color: var(--ink); }
-  .err { color: var(--alert); font-size: 0.88rem; }
 
   /* Result card shown after submitting */
   .result { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: grid; gap: 12px; }
@@ -176,11 +130,6 @@
   .live { display: inline-flex; align-items: center; gap: 6px; font: 500 0.78rem var(--f-mono); color: var(--ink-2); }
   .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; }
   .live.off i { background: var(--ink-2); }
-  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  .kpi { background: var(--surface); padding: 14px 16px; display: grid; gap: 4px; align-content: start; }
-  .kpi .num { font: 700 1.9rem/1 var(--f-display); font-variant-numeric: tabular-nums; }
-  .kpi .delta { font: 500 0.8rem var(--f-mono); }
-  .up { color: var(--alert); } .down { color: var(--ok); }
 
   .alerts { display: grid; gap: 12px; }
   .alert {
@@ -190,29 +139,15 @@
   .alert.level-alert { border-left-color: var(--alert); }
   .alert.level-watch { border-left-color: var(--watch); }
   .alert-top { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: baseline; }
-  .pill { font: 600 0.7rem/1 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; padding: 5px 8px; border-radius: 999px; white-space: nowrap; }
-  .pill.alert-p { background: var(--alert-bg); color: var(--alert); }
-  .pill.watch-p { background: var(--watch-bg); color: var(--watch); }
-  .pill.ok-p { background: var(--ok-bg); color: var(--ok); }
   .lookfor { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; font-size: 0.9rem; }
   .lookfor b { font-weight: 600; }
   .meta { display: flex; gap: 14px; flex-wrap: wrap; font: 400 0.8rem var(--f-mono); color: var(--ink-2); }
-  .quiet { background: var(--ok-bg); border-radius: 10px; padding: 14px 16px; }
 
-  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 12px; min-width: 0; }
-  .panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
   .chart-box { overflow-x: auto; }
   .chart-box svg { display: block; width: 100%; min-width: 520px; height: auto; }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.8rem; color: var(--ink-2); }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
-  .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
 
-  .table-box { overflow-x: auto; }
-  table { border-collapse: collapse; width: 100%; font-size: 0.86rem; }
-  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font: 500 0.7rem var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); white-space: nowrap; }
-  td.n { text-align: center; font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
-  .syn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   /* Wastewater map. z-index 0 keeps Leaflet's layers under the fixed tab bar. */
   .ww-map { position: relative; z-index: 0; height: 340px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface-2); }
   .map-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--ink-2); align-items: center; }
@@ -245,8 +180,6 @@
   .subtabs button { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--surface);
     color: var(--ink-2); border-radius: 999px; padding: 7px 14px; font: 500 0.88rem var(--f-body); cursor: pointer; min-height: 38px; }
   .subtabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-  .badge { font: 600 0.7rem/1 var(--f-mono); padding: 3px 6px; border-radius: 999px; background: var(--surface-2); color: var(--ink); }
-  .badge.alert { background: var(--alert); color: #FFFFFF; }
   .subtabs button[aria-selected="true"] .badge:not(.alert) { background: rgba(255,255,255,0.25); color: inherit; }
   .subpanel { display: grid; gap: 22px; min-width: 0; }
   /* Agreement table: each source cell is a button that opens that source's tab */
@@ -281,10 +214,8 @@ a.news-title:hover { text-decoration-color: currentColor; }
   .steps { display: grid; gap: 10px; padding-left: 1.2em; margin: 0; }
   .src { font-size: 0.8rem; min-width: 14ch; }
   .pts { font-family: var(--f-mono); font-size: 0.8rem; white-space: nowrap; }
-  footer { font-size: 0.8rem; color: var(--ink-2); padding-block: 8px 0; max-width: 68ch; }
 
   /* Research export tab */
-  .btn.small { padding: 8px 12px; font-size: 0.88rem; min-height: 38px; border-radius: 8px; }
   .rx-steps { display: grid; gap: 16px; }
   .rx-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .rx-count { font: 500 0.8rem var(--f-mono); color: var(--ink-2); }
@@ -293,22 +224,6 @@ a.news-title:hover { text-decoration-color: currentColor; }
   .rx-dl .btn { text-align: left; }
   .rx-note { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; font-size: 0.86rem; }
   .rx-preview td, .rx-preview th { white-space: nowrap; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; }
-
-  /* Guidance tab */
-  .gd-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
-  .gd-role { position: relative; display: block; }
-  .gd-role input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-  .gd-role span { display: grid; gap: 2px; padding: 10px 12px; min-height: 64px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-  .gd-role small { color: var(--ink-2); font-size: 0.82rem; }
-  .gd-role input:checked + span { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
-  .gd-role input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .gd-group { display: grid; gap: 6px; }
-  .gd-group h4 { margin: 0; font: 600 0.74rem var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
-  .gd-list { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
-  .gd-src { display: block; font-size: 0.8rem; color: var(--ink-2); }
-  .gd-src a { color: var(--accent); }
-  .gd-urgent { border-left: 4px solid var(--alert); background: var(--alert-bg); border-radius: 10px; padding: 12px 14px; }
-  .gd-audit td, .gd-audit th { vertical-align: top; }
 
   @media (prefers-reduced-motion: no-preference) {
     .alert, .result { animation: rise .3s ease-out; }
@@ -319,25 +234,97 @@ a.news-title:hover { text-decoration-color: currentColor; }
 <body>
 
 <div class="wrap">
+  <!-- Header: the same on every page. -->
   <header class="appbar">
-    <div class="brand">
+    <a class="brand" href="#home">
       <div class="mark" aria-hidden="true">
         <!-- a simple pulse line, drawn by hand -->
         <svg viewBox="0 0 24 24" fill="none" stroke="#FFC627" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13h4l2-6 4 12 3-9 2 3h5"/></svg>
       </div>
       <div>
         <h1>Campus Sentinel</h1>
-        <p class="sub"><span id="mmwr" class="mono">MMWR week</span> · symptom surveillance across the ASU campus network</p>
+        <p class="sub"><span id="mmwr" class="mono">MMWR week</span> · ASU campus health</p>
       </div>
-    </div>
-    <span class="tag">Class project · not an official ASU service</span>
+    </a>
+    <nav class="topnav" aria-label="Main">
+      <a href="#home" data-nav="home">Campuses</a>
+      <a href="#report" data-nav="report">Report symptoms</a>
+    </nav>
   </header>
 
   <main>
     <div id="modeBanner" class="banner" hidden></div>
 
+    <!-- ===================== HOME: one tile per campus ===================== -->
+    <section class="screen" id="screen-home" data-screen="home" hidden>
+      <div class="hello">
+        <span class="eyebrow">ASU campus health · this week</span>
+        <h2 id="homeHeadline">Pick your campus</h2>
+        <p class="muted" id="homeSub">Tap a campus to see what's going around, a live map, and AI guidance for where you live and how you spend your day.</p>
+      </div>
+      <div class="tiles" id="campusTiles"></div>
+      <a class="panel action-card" href="#report">
+        <span class="eyebrow">Feeling sick?</span><h3>Report symptoms anonymously</h3>
+        <p class="muted">About a minute. No name, email or student ID. Every report makes the campus pages and AI guidance more accurate.</p>
+      </a>
+    </section>
+
+    <!-- ===================== CAMPUS PAGE: map, signals and AI guidance for one campus ===================== -->
+    <section class="screen" id="screen-campus" data-screen="campus" hidden>
+      <div class="campus-head">
+        <a href="#home" class="back">&larr; All campuses</a>
+        <div class="campus-title">
+          <div><span class="eyebrow" id="cpEyebrow">Campus</span><h2 id="cpName">Campus</h2></div>
+          <span class="status-pill" id="cpStatus">Calm</span>
+        </div>
+        <p class="muted" id="cpBlurb"></p>
+      </div>
+
+      <!-- AI briefing for the whole campus (written by the worker every 30 minutes) -->
+      <section class="panel brief" id="cpBrief" aria-live="polite">
+        <div class="panel-head"><span class="ai-tag" id="cpBriefTag">AI briefing</span><span class="eyebrow" id="cpBriefTime"></span></div>
+        <h3 id="cpBriefHeadline">Loading…</h3>
+        <p id="cpBriefSummary"></p>
+        <ul class="happening" id="cpHappening"></ul>
+        <div class="settings-grid" id="cpSettings"></div>
+        <p class="care" id="cpCare"></p>
+        <details class="brief-foot"><summary id="cpBriefHow">How this was written</summary><div id="cpBriefFoot"></div></details>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h3>Campus map</h3><span class="eyebrow">Residences and wastewater sites</span></div>
+        <div id="cpMap" class="ww-map campus-map" role="region" aria-label="Campus map with residence halls and wastewater sampling sites"></div>
+        <div class="map-legend">
+          <span><i class="dot" style="background:var(--alert)"></i>Outbreak signal</span>
+          <span><i class="dot" style="background:var(--watch)"></i>Watch</span>
+          <span><i class="dot" style="background:var(--ok)"></i>Calm</span>
+          <span><i class="sq"></i>Wastewater site</span>
+          <span>Tap a marker for details. Locations are approximate.</span>
+        </div>
+      </section>
+
+      <!-- Personal guidance: where you live and how you spend your day -->
+      <section class="panel" id="cpMine">
+        <div class="panel-head"><h3>Guidance for your day</h3><span class="ai-tag">AI</span></div>
+        <p class="muted">Tell us roughly where you are. Nothing here identifies you, and your answers stay on this device.</p>
+        <div class="field"><span class="eyebrow">I am</span><div class="chips" id="cpPerson"></div></div>
+        <label class="field">Where I live<select id="cpHome"></select></label>
+        <div class="field"><span class="eyebrow">My day includes (check all)</span><div class="chips" id="cpActs"></div></div>
+        <div class="toolbar"><button class="btn" type="button" id="cpAsk">Get my guidance</button><span class="muted" id="cpAskNote" role="status"></span></div>
+        <div id="cpAnswer" hidden></div>
+      </section>
+
+
+      <section class="panel">
+        <div class="panel-head"><h3>Signals on this campus</h3><span class="eyebrow">Live · every data stream</span></div>
+        <div class="kpis" id="cpKpis"></div>
+        <ul class="signal-list" id="cpSignals"></ul>
+        <p class="hint">Want the charts and raw data? <a href="#data">Open the Data page</a>.</p>
+      </section>
+    </section>
+
     <!-- ===================== SCREEN 1: REPORT SYMPTOMS ===================== -->
-    <section class="screen" id="screen-report" data-screen="report">
+    <section class="screen" id="screen-report" data-screen="report" hidden>
       <div class="prose">
         <h2>Feeling sick? Report it anonymously.</h2>
         <p class="muted">Takes about a minute. We never ask for your name, email, or student ID. Your answers help spot outbreaks early.</p>
@@ -404,11 +391,11 @@ a.news-title:hover { text-decoration-color: currentColor; }
       <div id="resultCard" hidden></div>
     </section>
 
-    <!-- ===================== SCREEN 2: DASHBOARD ===================== -->
-    <section class="screen" id="screen-dashboard" data-screen="dashboard" hidden>
+    <!-- ===================== DATA: every source in detail, and the export (footer link) ===================== -->
+    <section class="screen" id="screen-dashboard" data-screen="data" hidden>
       <div class="dash-head">
         <div class="prose" style="gap:4px">
-          <span class="eyebrow">Surveillance report · last 7 days by onset date</span>
+          <span class="eyebrow">Data and research · last 7 days by onset date</span>
           <h2 id="statusLine">Loading reports…</h2>
         </div>
         <div class="toolbar">
@@ -420,13 +407,11 @@ a.news-title:hover { text-decoration-color: currentColor; }
       <!-- Sub-tabs: one view per data source. Badges show where something needs attention. -->
       <nav class="subtabs" role="tablist" aria-label="Dashboard views">
         <button role="tab" data-sub="overview" aria-selected="true">Overview</button>
-        <button role="tab" data-sub="guidance" aria-selected="false">Guidance</button>
         <button role="tab" data-sub="symptoms" aria-selected="false">Symptoms <span class="badge" id="badge-symptoms" hidden></span></button>
         <button role="tab" data-sub="wastewater" aria-selected="false">Wastewater <span class="badge" id="badge-wastewater" hidden></span></button>
         <button role="tab" data-sub="genomics" aria-selected="false">Genomics <span class="badge" id="badge-genomics" hidden></span></button>
         <button role="tab" data-sub="social" aria-selected="false">Social &amp; news <span class="badge" id="badge-social" hidden></span></button>
-        <button role="tab" data-sub="research" aria-selected="false">Research</button>
-        <button role="tab" data-sub="demo" aria-selected="false">Live demo</button>
+        <button role="tab" data-sub="research" aria-selected="false">Export</button>
       </nav>
 
       <!-- ============ OVERVIEW ============ -->
@@ -522,10 +507,13 @@ a.news-title:hover { text-decoration-color: currentColor; }
       <div class="subpanel" data-subpanel="genomics" hidden>
         <div class="panel" id="genomics">
           <div class="panel-head">
-            <h3>SARS-CoV-2 lineages</h3>
-            <span class="eyebrow">Lineage mix from sequencing (Freyja)</span>
+            <h3 id="lineageTitle">SARS-CoV-2 lineages</h3>
+            <div class="seg2" role="group" aria-label="Virus">
+              <button type="button" data-pathogen="sars2" aria-pressed="true">SARS-CoV-2</button>
+              <button type="button" data-pathogen="fluA" aria-pressed="false">Influenza A (H3N2)</button>
+            </div>
           </div>
-          <p class="muted">Labs sequence the SARS-CoV-2 RNA in each sample and estimate what share comes from each lineage. Wastewater mixes virus from many people, so these shares are estimates for the whole sewershed.</p>
+          <p class="muted" id="lineageIntro">Labs sequence the virus in each sample and estimate what share comes from each lineage or clade (Freyja for wastewater, Nextclade for clinic samples). Wastewater mixes virus from many people, so these shares are estimates for the whole sewershed.</p>
           <label class="field" style="max-width:320px">Sampling site
             <select id="lineageSite"></select>
           </label>
@@ -571,26 +559,6 @@ a.news-title:hover { text-decoration-color: currentColor; }
         </div>
       </div>
 
-      <!-- ============ GUIDANCE ============ -->
-      <div class="subpanel" data-subpanel="guidance" hidden>
-        <div class="panel">
-          <div class="panel-head">
-            <h3>What should I do?</h3>
-            <span class="eyebrow">Advice for your role and location</span>
-          </div>
-          <p class="muted">Tell us who you are and where you are. We match the signals on this dashboard (symptom reports, wastewater, social posts and news) to your situation and show advice drawn from public health guidance. Your choices stay on this device.</p>
-          <fieldset>
-            <legend>I am…</legend>
-            <div class="gd-roles" id="gdRoles"></div>
-          </fieldset>
-          <div class="grid2">
-            <label class="field">My campus <select id="gdCampus"></select></label>
-            <label class="field" id="gdResWrap" hidden>My residence hall <select id="gdRes"></select></label>
-          </div>
-        </div>
-        <div id="gdOut" style="display:grid;gap:14px"></div>
-      </div>
-
       <!-- ============ RESEARCH EXPORT ============ -->
       <div class="subpanel" data-subpanel="research" hidden>
         <div class="panel">
@@ -599,6 +567,7 @@ a.news-title:hover { text-decoration-color: currentColor; }
             <span class="eyebrow">Pick illnesses and places, then download</span>
           </div>
           <p class="muted">Pull every record that matches your choices, from all sources, for any date range (not only the last few weeks shown elsewhere). Download as CSV files, or as one ZIP with a data dictionary and a record of the filters you used.</p>
+          <p class="hint">Lab results (PCR, cultures, genomes) are private and live in the <a href="lab.html">Lab portal</a>; researchers sign in there for de-identified lab data.</p>
 
           <div class="rx-steps">
             <fieldset>
@@ -646,28 +615,32 @@ a.news-title:hover { text-decoration-color: currentColor; }
         <div id="rxResults" hidden></div>
       </div>
 
-      <!-- ============ LIVE DEMO ============ -->
-      <div class="subpanel" data-subpanel="demo" hidden>
+    </section>
+
+    <!-- ===================== LIVE DEMO: QR codes for the projector (footer link) ===================== -->
+    <section class="screen" id="screen-live" data-screen="live" hidden>
+      <div class="prose"><h2>Live demo</h2><p class="muted">Classmates scan a code with their phone camera. No sign-in needed.</p></div>
+      
         <div class="demo-grid">
           <div class="panel demo-card">
             <span class="eyebrow">Live demo</span>
             <h3>Report symptoms</h3>
             <div class="qr" id="qrCode" aria-label="QR code to open the survey"></div>
-            <p class="muted">Point your phone camera at the code. New reports appear on the Symptoms tab within seconds.</p>
+            <p class="muted">Point your phone camera at the code. New reports appear on every dashboard within seconds.</p>
             <span class="url" id="qrUrl"></span>
           </div>
           <div class="panel demo-card">
             <span class="eyebrow">Live demo</span>
             <h3>Post on the demo feed</h3>
             <div class="qr" id="qrFeed" aria-label="QR code to open the demo social feed"></div>
-            <p class="muted">Write a short post like you would on social media. The NLP system tags it within seconds on the Social tab.</p>
+            <p class="muted">Write a short post like you would on social media. The NLP worker tags it within seconds (Data page, Social &amp; news), and it feeds the next AI briefing.</p>
             <span class="url" id="qrFeedUrl"></span>
           </div>
         </div>
-      </div>
+      
     </section>
 
-    <!-- ===================== SCREEN 3: METHOD ===================== -->
+    <!-- ===================== HOW IT WORKS (footer link) ===================== -->
     <section class="screen" id="screen-method" data-screen="method" hidden>
       <div class="prose">
         <h2>How Campus Sentinel works</h2>
@@ -680,9 +653,12 @@ a.news-title:hover { text-decoration-color: currentColor; }
           <li><b>Recommend.</b> Each cluster shows the pathogens to look for, based on its syndrome and its most common pathogen category.</li>
           <li><b>Cross-check with wastewater.</b> Sewage samples measure virus and bacteria genes shed by everyone on a sewer line, including people who never report. For each site and target, the geometric mean (an average on a log scale) of the last 7 days is compared with the 28 days before. 2× baseline is <b>elevated</b> and 4× is <b>high</b>; a first detection after only non-detects is elevated. Values are divided by PMMoV, a virus every person sheds, when every sample in the series has it. The map shows each sampling site colored by its strongest signal. A wastewater signal that matches a symptom cluster (same syndrome, same place) is marked <b>+ wastewater</b>. One with no matching cluster is a possible early warning.</li>
           <li><b>Measure lead time.</b> The wastewater rise date is the first sample in the last 21 days at 2× baseline or more. Lead time is the number of days from that date to the first symptom onset in the matching cluster; positive means wastewater saw it first.</li>
-          <li><b>Track SARS-CoV-2 lineages.</b> Sequencing results (lineage shares from a tool like Freyja) are shown as a stacked bar per sample. Diversity is the Shannon index, H = −Σ p ln p, shown as e<sup>H</sup>, the effective number of lineages.</li>
-          <li><b>Advise each type of user.</b> The Guidance tab asks who you are and where you are, rates nearby signals as watch or alert, and shows steps for your role from a written playbook of public health guidance. It is not live AI advice, and entries that need review are marked draft.</li>
-          <li><b>Export for research.</b> The Research tab filters every source by syndrome, place and date and downloads the matching rows as CSV, with a data dictionary and a record of the filters. Wastewater targets follow their linked syndromes; posts and stories follow the place their text names.</li>
+          <li><b>Track lineages and flu clades.</b> Sequencing results (lineage or clade shares from a tool like Freyja) are shown as a stacked bar per sample, for SARS-CoV-2 and for influenza A(H3N2). A <b>shift</b> is one lineage or clade gaining 10 percentage points or more over about 4 weeks, such as the drifted H3N2 subclade K replacing the vaccine-like J.2 viruses. Diversity is the Shannon index, H = −Σ p ln p, shown as e<sup>H</sup>, the effective number of lineages.</li>
+          <li><b>Export for research and ArcGIS.</b> The Data page filters every source by syndrome, place and date and downloads the matching rows as CSV, with a data dictionary and a record of the filters. Every row carries latitude and longitude (WGS84) for its residence, place or sampling site, and the points also download as GeoJSON, both of which ArcGIS Online and ArcGIS Pro add as map layers directly. Coordinates are approximate building or campus centers (campus-config.js).</li>
+          <li><b>Campus facts.</b> For each campus, the signals above are turned into a short numbered list of facts (E1, E2, …): clusters, wastewater rises, lineage and flu-clade shifts, social posts, news, and clinic lab counts. Lab counts are per campus only, and counts under 3 are shown as "fewer than 3". The campus status is set by these rules: any alert-level fact means <b>Outbreak signal</b>, any watch-level fact means <b>Watch</b>.</li>
+          <li><b>AI guidance.</b> A worker program (worker/sentinel_worker.py guide) sends each campus's facts to a large language model through the ASU AI gateway every 30 minutes, together with the matching entries from a playbook of advice written from CDC and health-department pages (retrieval). The model must answer in a fixed JSON format at temperature 0, cite the fact ids for every statement and the playbook ids for every piece of advice. A checker then drops anything that cites a fact or entry it wasn't given, uses a number that isn't in its cited facts, or reads like a diagnosis. If too little is left, or the model can't be reached, the same playbook is applied by rules instead, and the page says so. Personal guidance works the same way: the page sends only a campus, a residence and a list of activities (never a name), and the running worker answers within seconds.</li>
+          <li><b>Lab results.</b> The staff Lab page (<a href="lab.html">lab.html</a>) holds clinic results: PCR panels, cultures with antibiotic susceptibility, and viral and bacterial genomes. Rules flag results that need review and a clinician signs them. Only counts per campus reach the public pages, through the AI worker. Modeled on the KDI system of Servant et al. (Front. Genet. 2014). Synthetic data only.</li>
+          <li><b>Follow-up.</b> After a report, a person can choose to leave an email so health services can follow up and ask what they were diagnosed with or what a test showed. The email is stored in a separate, private collection with only the illness type, campus and onset date; the anonymous report never holds it. Staff see follow-ups on followups.html, and the diagnoses people send back are compared with the classifier's labels.</li>
         </ol>
       </div>
       <div class="panel">
@@ -695,78 +671,56 @@ a.news-title:hover { text-decoration-color: currentColor; }
       </div>
     </section>
 
-    <footer>Not medical advice. For trouble breathing, a stiff neck with fever, confusion, or chest pain, call 911. For other care, contact ASU Health Services or your own provider.</footer>
+    <footer class="site-foot">
+      <nav aria-label="More"><a href="#method">How it works</a><a href="#data">Data and research</a><a href="#live">Live demo QR codes</a><a href="feed.html">Demo social feed</a></nav>
+      <nav aria-label="Staff"><span class="muted">Staff:</span><a href="lab.html">Lab portal</a><a href="followups.html">Follow-ups</a><a href="wastewater-import.html">Upload wastewater data</a><a href="demo-data.html">Refresh demo data</a></nav>
+      <p>Not medical advice. For trouble breathing, a stiff neck with fever, confusion, or chest pain, call 911. For other care, contact ASU Health Services or your own provider.</p>
+      <p>Class project (ASU BMI 461), not an official ASU service.</p>
+    </footer>
   </main>
 </div>
 
-<nav class="tabbar" role="tablist" aria-label="Screens">
+<nav class="tabbar" aria-label="Main">
   <div class="inner">
-    <button role="tab" id="tab-report" data-tab="report" aria-selected="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>
-      Report
-    </button>
-    <button role="tab" id="tab-dashboard" data-tab="dashboard" aria-selected="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
-      Dashboard
-    </button>
-    <button role="tab" id="tab-method" data-tab="method" aria-selected="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>
-      Method
-    </button>
+    <a href="#home" data-nav="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>Campuses</a>
+    <a href="#report" data-nav="report"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>Report</a>
+    <a href="#data" data-nav="data"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Data</a>
   </div>
 </nav>
 
 <!-- Libraries: Firebase (database) and a QR code generator -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <!-- Your project's settings (edit this file, see README) -->
 <script src="firebase-config.js?v=5"></script>
+<!-- Campuses, residence halls and map coordinates (edit this file) -->
+<script src="campus-config.js?v=1"></script>
 <!-- Wastewater targets and sampling sites (edit this file) -->
 <!-- "?v=3" makes browsers fetch a fresh copy after an update; raise the number when you edit the file -->
-<script src="wastewater-config.js?v=5"></script>
+<script src="wastewater-config.js?v=6"></script>
+<!-- Lab rules (for the built-in demo's lab counts), example data, and the database connection -->
+<script src="lab-config.js?v=2"></script>
+<script src="lab-demo.js?v=3"></script>
+<script src="lab-core.js?v=3"></script>
+<script src="demo-data.js?v=2"></script>
+<script src="session.js?v=3"></script>
 
 <script>
 /* =====================================================================
    1. CONFIG — edit these lists to change the survey
    ===================================================================== */
 
-const CAMPUSES = [
-  { id: "tempe",    name: "Tempe" },
-  { id: "downtown", name: "Downtown Phoenix" },
-  { id: "poly",     name: "Polytechnic" },
-  { id: "west",     name: "West Valley" },
-  { id: "online",   name: "Online only" },
-];
+// Campuses and residences come from campus-config.js (shared with the worker and the maps).
+const CAMPUSES = window.CAMPUS_CONFIG.campuses.map(c => ({ id: c.id, name: c.name })).concat([{ id: "online", name: "Online only" }]);
 
-// Each residence belongs to a campus. "campus" is used for campus-wide signals.
-const RESIDENCES = [
-  { group: "Tempe on campus", campus: "tempe", items: [
-    ["tempe-barrett", "Barrett Honors complex"],
-    ["tempe-hassayampa", "Hassayampa Academic Village"],
-    ["tempe-manzanita", "Manzanita Hall"],
-    ["tempe-tooker", "Tooker House"],
-    ["tempe-vds", "Vista del Sol"],
-    ["tempe-sonora", "Sonora Center"],
-    ["tempe-other", "Other Tempe residence hall"] ] },
-  { group: "Downtown Phoenix on campus", campus: "downtown", items: [
-    ["dtphx-taylor", "Gordon Commons (formerly Taylor Place)"],
-    ["dtphx-other", "Other Downtown housing"] ] },
-  { group: "Polytechnic on campus", campus: "poly", items: [
-    ["poly-century", "Century Hall"],
-    ["poly-other", "Other Polytechnic housing"] ] },
-  { group: "West Valley on campus", campus: "west", items: [
-    ["west-casadeoro", "Casa de Oro"],
-    ["west-other", "Other West Valley housing"] ] },
-  { group: "Off campus", campus: null, items: [
-    ["off-tempe", "Off campus near Tempe"],
-    ["off-dtphx", "Off campus near Downtown"],
-    ["off-poly", "Off campus near Polytechnic"],
-    ["off-west", "Off campus near West Valley"],
-    ["off-home", "At home / long commute"] ] },
-];
+// Residences grouped for the survey. "campus" is null for off-campus housing: it is not on a campus sewer line.
+const RESIDENCES = window.CAMPUS_CONFIG.campuses.map(c => ({ group: c.name + " on campus", campus: c.id,
+  items: window.CAMPUS_CONFIG.residences.filter(r => r.campus === c.id && !r.offCampus).map(r => [r.id, r.name]) }))
+  .concat([{ group: "Off campus", campus: null, items: window.CAMPUS_CONFIG.residences.filter(r => r.offCampus).map(r => [r.id, r.name]) }]);
 
 const SYMPTOMS = [
   { group: "Nose, throat, chest", items: [
@@ -1106,11 +1060,13 @@ function wastewaterSignals(samples) {
     const [site, target] = k.split("|");
     if (!WW_SITE[site] || !WW_TARGET[target]) continue;       // unknown site or target
     // One sample per date: if a date was uploaded twice (a re-run, or a newer version of
-    // the example data), keep the most recently uploaded one.
+    // the example data), keep the most recently uploaded one. Real data always wins over example data.
     const newest = new Map();
     groups[k].forEach(s => {
       const kept = newest.get(s.date);
-      if (!kept || String(s.submittedAt || "") > String(kept.submittedAt || "")) newest.set(s.date, s);
+      const better = !kept || (kept.demo && !s.demo) ||
+        (!!kept.demo === !!s.demo && String(s.submittedAt || "") > String(kept.submittedAt || ""));
+      if (better) newest.set(s.date, s);
     });
     const rows = [...newest.values()].filter(s => Number.isFinite(Number(s.copiesPerL)) && Number(s.copiesPerL) >= 0);
 
@@ -1280,15 +1236,17 @@ function leadTimes(signals, clusters) {
    the output of a tool like Freyja. Shares are fractions (0 to 1).
    ===================================================================== */
 
-// Colors follow the lineage, not its rank: the order in WW_LINEAGES fixes each color.
+// Colors follow the lineage, not its rank: the order in WW_LINEAGES (or WW_FLU_CLADES) fixes each color.
 const LINEAGE_SLOTS = ["var(--l1)", "var(--l2)", "var(--l3)", "var(--l4)", "var(--l5)"];
-function lineageColor(name) {
-  const i = (window.WW_LINEAGES || []).indexOf(name);
+const pathogenOf = d => d.pathogen || "sars2";                     // older uploads have no pathogen: SARS-CoV-2
+const namedLineages = p => (p === "sars2" ? window.WW_LINEAGES : window.WW_FLU_CLADES) || [];
+function lineageColor(name, p = "sars2") {
+  const i = namedLineages(p).indexOf(name);
   return i >= 0 && i < LINEAGE_SLOTS.length ? LINEAGE_SLOTS[i] : "var(--l-other)";
 }
 // Named lineages keep their own color; anything else is counted as "Other".
-function lineageKey(name) {
-  const i = (window.WW_LINEAGES || []).indexOf(name);
+function lineageKey(name, p = "sars2") {
+  const i = namedLineages(p).indexOf(name);
   return i >= 0 && i < LINEAGE_SLOTS.length ? name : "Other";
 }
 
@@ -1298,7 +1256,7 @@ function lineageShares(doc) {
   (Array.isArray(doc.lineages) ? doc.lineages : []).forEach(x => {
     const f = Number(x && x.share);
     if (x && typeof x.lineage === "string" && Number.isFinite(f) && f > 0) {
-      const k = lineageKey(x.lineage);
+      const k = lineageKey(x.lineage, pathogenOf(doc));
       shares[k] = (shares[k] || 0) + f;
     }
   });
@@ -1318,9 +1276,9 @@ function diversity(shares) {
 // Samples for one site, oldest first (last 8 samples). If a site has more than one sample
 // for the same date (for example, a re-run or a newer version of the example data), keep
 // only the most recently uploaded one.
-function lineageSeries(site) {
+function lineageSeries(site, pathogen = "sars2", list = state.lineages) {
   const newest = new Map();
-  state.lineages.filter(d => d.site === site).forEach(d => {
+  list.filter(d => d.site === site && pathogenOf(d) === pathogen).forEach(d => {
     const kept = newest.get(d.date);
     if (!kept || String(d.submittedAt || "") > String(kept.submittedAt || "")) newest.set(d.date, d);
   });
@@ -1496,24 +1454,26 @@ function setupProblem() {
 
 function connectDatabase() {
   const problem = setupProblem();
-  if (problem) {
-    showBanner("Local mode: " + problem);
+  state.db = Session.db();
+  if (problem || !state.db) {
     setLive(false, "Local only");
-    renderDashboard();
+    useBuiltInExamples("Offline demo: showing example data built into the page (the database isn't reachable from here).");
+    $("modeBanner").title = problem || "";
     return;
   }
-  firebase.initializeApp(getConfig());
-  state.db = firebase.firestore();
   subscribeWastewater();
   subscribeLineages();
   subscribeMedia();
+  subscribeGuidance();
 
   // Subscribe ONCE. The callback runs now and again whenever anyone submits.
   state.db.collection("reports").onSnapshot(
     snap => {
+      if (state.builtIn) return;                 // the built-in example data was chosen for this visit
       state.reports = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       state.lastUpdate = new Date();
       setLive(true, "Live");
+      offerExamplesIfEmpty();
       renderDashboard();
     },
     err => {
@@ -1525,10 +1485,27 @@ function connectDatabase() {
   );
 }
 
+// Demo without a database (or with an empty one): build the example data in the browser.
+function useBuiltInExamples(message) {
+  state.builtIn = true;
+  state.reports = DemoData.reports(); state.wastewater = DemoData.wastewater();
+  state.lineagesAll = DemoData.lineages(); state.media = DemoData.media().map((m, i) => ({ id: "demo-m" + i, ...m }));
+  if (message) showBanner(message);
+  renderDashboard();
+}
+// In a demo, if the database has no example reports yet, offer the built-in set (once).
+function offerExamplesIfEmpty() {
+  if (state.offered || state.reports.length) return;
+  state.offered = true;
+  $("modeBanner").innerHTML = `The database has no data yet. <button class="btn small ghost" id="useBuiltIn">Use built-in example data</button> or <a href="demo-data.html">refresh the demo data</a>.`;
+  $("modeBanner").hidden = false;
+  $("useBuiltIn").onclick = () => { $("modeBanner").hidden = true; useBuiltInExamples(); };
+}
+
 // Wastewater samples: only the last 70 days are read, which keeps the daily read count small.
 function subscribeWastewater() {
   state.db.collection("wastewater").where("date", ">=", addDays(todayStr(), -70)).onSnapshot(
-    snap => { state.wastewater = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderDashboard(); },
+    snap => { if (state.builtIn) return; state.wastewater = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderDashboard(); },
     err => showBanner(err.code === "permission-denied"
       ? "Wastewater data couldn't be read. Publish the updated firestore.rules (see README)."
       : "Wastewater updates stopped (" + err.code + ").")
@@ -1539,16 +1516,16 @@ function subscribeWastewater() {
 function subscribeMedia() {
   const since = new Date(Date.now() - 14 * 864e5).toISOString();
   state.db.collection("media_extracted").where("postedAt", ">=", since).onSnapshot(
-    snap => { state.media = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderDashboard(); },
+    snap => { if (state.builtIn) return; state.media = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderDashboard(); },
     err => showBanner(err.code === "permission-denied"
       ? "Media signals couldn't be read. Publish the updated firestore.rules (see README)."
       : "Media updates stopped (" + err.code + ")."));
 }
 
-// SARS-CoV-2 lineage samples from sequencing, last 70 days.
+// Lineage and clade samples from sequencing (SARS-CoV-2, and influenza with pathogen "fluA"), last 70 days.
 function subscribeLineages() {
   state.db.collection("lineages").where("date", ">=", addDays(todayStr(), -70)).onSnapshot(
-    snap => { state.lineagesAll = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderDashboard(); },
+    snap => { if (state.builtIn) return; state.lineagesAll = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderDashboard(); },
     err => showBanner(err.code === "permission-denied"
       ? "Lineage data couldn't be read. Publish the updated firestore.rules (see README)."
       : "Lineage updates stopped (" + err.code + ").")
@@ -1579,9 +1556,8 @@ async function fetchResearchData(from, to, want) {
 }
 
 async function saveReport(report) {
-  if (state.db) {
-    await state.db.collection("reports").add(report);  // snapshot listener re-renders
-  } else {
+  if (state.db && !state.builtIn) await state.db.collection("reports").add(report);   // the live listener re-renders
+  if (!state.db || state.builtIn) {                                  // offline or built-in example data: show it here too
     state.reports.push({ id: "local-" + Date.now(), ...report });
     renderDashboard();
   }
@@ -1702,13 +1678,16 @@ function showResult(report) {
       <p>For campus tracking, your symptoms fit a pattern most like <b>${cat.toLowerCase()}</b> illness (${c.confidence} confidence). This is a surveillance label, not a diagnosis.</p>
       ${c.urgent ? `<div class="urgent"><b>Some of your answers can signal a serious illness.</b> Please contact ASU Health Services or a clinician today. For trouble breathing or a stiff neck with fever, call 911.</div>` : ""}
       <p class="muted">Rest, drink fluids, wash your hands often, and stay home from class until you have been fever-free for 24 hours without medicine.</p>
+      ${followupHtml()}
       <div class="toolbar">
-        <button class="btn" type="button" id="goDash">See the dashboard</button>
+        <button class="btn" type="button" id="goDash">See your campus</button>
         <button class="btn ghost" type="button" id="again">Submit another report</button>
       </div>
     </div>`;
   $("resultCard").hidden = false;
-  $("goDash").onclick = () => showScreen("dashboard");
+  const myCampus = (PLACE_INFO[report.residence] || {}).campus || (report.campuses || []).find(x => CAMPUS_INFO[x]);
+  $("goDash").onclick = () => { location.hash = myCampus ? "#campus/" + myCampus : "#home"; };
+  wireFollowup(report, c);
   $("again").onclick = () => { $("survey").reset(); buildFormDefaults(); $("survey").hidden = false; $("resultCard").hidden = true; };
   $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -1754,7 +1733,8 @@ function renderDashboard() {
   const socialAll = allMedia.filter(m => m.source !== "news"), newsAll = allMedia.filter(m => m.source === "news");
   const media = mediaSummary(socialAll, clusters, wwSignals);
   const news = newsSummary(newsAll);
-  const lineageShift = [...new Set(state.lineages.map(d => d.site))].some(site => biggestLineageChange(lineageSeries(site)));
+  const lineageShift = [...new Set(state.lineages.map(d => d.site + "|" + pathogenOf(d)))]
+    .some(k => biggestLineageChange(lineageSeries(k.split("|")[0], k.split("|")[1])));
 
   // Headline
   $("statusLine").textContent = clusters.length === 0
@@ -1791,11 +1771,11 @@ function renderDashboard() {
   renderLeadTimes(wwSignals, clusters);
   renderGenomics();
   renderMediaPanel(mediaWindow(socialAll, newsAll, mediaRange(), clusters, wwSignals), media);
-  state.agreement = signalAgreement(clusters, wwSignals, media, news);
-  renderAgreement(state.agreement);
+  const agree = signalAgreement(clusters, wwSignals, media, news);
+  renderAgreement(agree, "agreeTable", true);
   renderBadges({ clusters, wwSignals, media, news, lineageShift });
   renderGlance({ week, prev, clusters, wwSignals, media, news });
-  renderGuidance();
+  renderCampusPages();                     // home tiles and campus pages use the same data
 }
 
 function kpi(label, num, sub) {
@@ -1993,13 +1973,16 @@ function renderLeadTimes(signals, clusters) {
 
 // Stacked bars of lineage shares by sample date, plus a diversity line underneath.
 function renderGenomics() {
-  const sites = [...new Set(state.lineages.map(d => d.site))];
+  const P = state.lineagePathogen || "sars2", virus = P === "sars2" ? "SARS-CoV-2" : "influenza A(H3N2)";
+  document.querySelectorAll("[data-pathogen]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pathogen === P)));
+  $("lineageTitle").textContent = P === "sars2" ? "SARS-CoV-2 lineages" : "Influenza A(H3N2) clades";
+  const sites = [...new Set(state.lineages.filter(d => pathogenOf(d) === P).map(d => d.site))];
   const sel = $("lineageSite");
   sel.closest("label").hidden = !sites.length;    // no data -> no empty dropdown
   if (!sites.length) {
     sel.innerHTML = "";
     sel.dataset.sites = "";            // forget the old list, so it's rebuilt when data returns
-    $("lineageNote").textContent = "No lineage data yet. Load it with wastewater-import.html.";
+    $("lineageNote").textContent = `No ${virus} sequencing data yet. Load it with wastewater-import.html.`;
     $("lineageChart").innerHTML = $("lineageLegend").innerHTML = $("diversityChart").innerHTML = "";
     return;
   }
@@ -2013,14 +1996,15 @@ function renderGenomics() {
   }
   sel.value = state.lineageSite;
 
-  const series = lineageSeries(state.lineageSite);
+  const series = lineageSeries(state.lineageSite, P);
   if (!series.length) { $("lineageChart").innerHTML = $("diversityChart").innerHTML = ""; return; }
-  const names = [...(window.WW_LINEAGES || []).slice(0, LINEAGE_SLOTS.length), "Other"]
+  const names = [...namedLineages(P).slice(0, LINEAGE_SLOTS.length), "Other"]
     .filter(k => series.some(s => s.shares[k]));
   const change = biggestLineageChange(series);
   $("lineageNote").innerHTML = change
-    ? `<b>${esc(change.lineage)}</b> rose from ${Math.round(100 * change.from)}% to ${Math.round(100 * change.to)}% of SARS-CoV-2 at this site between ${shortDate(change.fromDate)} and ${shortDate(change.toDate)}.`
-    : `No lineage changed by more than 10 percentage points in the last 4 weeks.`;
+    ? `<b>${esc(change.lineage)}</b> rose from ${Math.round(100 * change.from)}% to ${Math.round(100 * change.to)}% of ${virus} at this site between ${shortDate(change.fromDate)} and ${shortDate(change.toDate)}.` +
+      (P === "fluA" && change.lineage === "K" ? " Subclade K is a drifted H3N2 branch: the vaccine matches it less well, though it still protects against serious illness." : "")
+    : `No ${P === "sars2" ? "lineage" : "clade"} changed by more than 10 percentage points in the last 4 weeks.`;
 
   // Stacked bars: one per sample, segments in the fixed lineage order, 2px gap between segments.
   const W = 640, H = 220, L = 40, R = 10, T = 10, B = 28, n = series.length;
@@ -2038,14 +2022,14 @@ function renderGenomics() {
       const f = s.shares[k] || 0;
       if (!f) return;
       const y0 = y(acc), y1 = y(acc + f), h = Math.max(0, y0 - y1 - 2);
-      svg += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${lineageColor(k)}"><title>${shortDate(s.date)}: ${esc(k)} ${Math.round(100 * f)}%</title></rect>`;
+      svg += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${lineageColor(k, P)}"><title>${shortDate(s.date)}: ${esc(k)} ${Math.round(100 * f)}%</title></rect>`;
       if (f >= 0.15) svg += `<text x="${cx.toFixed(1)}" y="${((y0 + y1) / 2 + 3).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="600" fill="#FFFFFF" pointer-events="none">${Math.round(100 * f)}</text>`;
       acc += f;
     });
     svg += `<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="11" font-family="IBM Plex Mono, monospace" fill="var(--ink-2)">${shortDate(s.date)}</text>`;
   });
   $("lineageChart").innerHTML = svg + `</svg>`;
-  $("lineageLegend").innerHTML = names.map(k => `<span><i class="sw" style="background:${lineageColor(k)}"></i>${esc(k)}</span>`).join("") +
+  $("lineageLegend").innerHTML = names.map(k => `<span><i class="sw" style="background:${lineageColor(k, P)}"></i>${esc(k)}</span>`).join("") +
     `<span>Numbers on bars are percentages.</span>`;
 
   // Diversity line, using the same x positions as the bars.
@@ -2347,19 +2331,20 @@ function signalAgreement(clusters, wwSignals, media, news = { rows: [] }) {
   .sort((a, b) => b.sources - a.sources || b.strength - a.strength || (a.place.startsWith("campus-") - b.place.startsWith("campus-")));
 }
 function RESIDENCE_CAMPUS_OF(place) {
+  if (!place) return null;
   if (place.startsWith("campus-")) return place.slice(7);
   return residenceCampus[place] || null;
 }
 
-function renderAgreement(rows) {
+function renderAgreement(rows, target = "agreeTable", clickable = true) {
   if (!rows.length) {
-    $("agreeTable").innerHTML = `<div class="quiet"><b>All quiet.</b> No source has flagged a place this week.</div>`;
+    $(target).innerHTML = `<div class="quiet"><b>All quiet.</b> No source has flagged a place this week.</div>`;
     return;
   }
-  const cell = (on, text, sub) => on
+  const cell = (on, text, sub) => !on ? `<span class="muted">—</span>` : clickable
     ? `<button class="src-cell" data-go="${sub}"><i class="dot-on"></i><span>${text}</span></button>`
-    : `<span class="muted">—</span>`;
-  $("agreeTable").innerHTML = `<table><thead><tr><th>Place</th><th>Illness</th><th>Symptom reports</th><th>Wastewater</th><th>Social posts</th><th>News</th><th>Agreement</th></tr></thead><tbody>` +
+    : `<span class="src-cell"><i class="dot-on"></i><span>${text}</span></span>`;
+  $(target).innerHTML = `<table><thead><tr><th>Place</th><th>Illness</th><th>Symptom reports</th><th>Wastewater</th><th>Social posts</th><th>News</th><th>Agreement</th></tr></thead><tbody>` +
     rows.slice(0, 10).map(r => {
       const syn = syndromeById[r.syndrome];
       const agreeCls = r.sources >= 3 ? "alert-p" : r.sources === 2 ? "watch-p" : "ok-p";
@@ -2372,7 +2357,7 @@ function renderAgreement(rows) {
         <td>${cell(r.stories, `${r.stories} stor${r.stories === 1 ? "y" : "ies"}`, "social")}</td>
         <td><span class="pill ${agreeCls}">${r.sources} of 4</span></td></tr>`;
     }).join("") + `</tbody></table>`;
-  $("agreeTable").querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => showSub(b.dataset.go)));
+  $(target).querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => showSub(b.dataset.go)));
 }
 
 // Small counts on the sub-tabs, so it's clear where to look.
@@ -2413,7 +2398,7 @@ const ALL_PLACE_IDS = RESIDENCES.flatMap(g => g.items.map(i => i[0]));
 const RX_SOURCES = [
   { id: "reports",    label: "Symptom reports" },
   { id: "wastewater", label: "Wastewater samples" },
-  { id: "genomics",   label: "SARS-CoV-2 lineages" },
+  { id: "genomics",   label: "Lineages and flu clades" },
   { id: "social",     label: "Social posts" },
   { id: "news",       label: "News stories" },
 ];
@@ -2435,6 +2420,21 @@ const mmwrLabel = d => { const w = mmwrWeek(d); return w.year + "-W" + String(w.
 const joinList = a => (Array.isArray(a) ? a : []).join(";");
 
 // Columns shared by the social and news files.
+// Coordinates for ArcGIS: residence or building centers from campus-config.js; campus-level
+// places get the campus center. coord_approx is true when the point is only a campus center.
+function placeCoords(id) {
+  const r = PLACE_INFO[id];
+  if (r && Number.isFinite(r.lat)) return { lat: r.lat, lng: r.lng, approx: !!r.approx };
+  const c = CAMPUS_INFO[placeCampus(id)];
+  return c ? { lat: c.lat, lng: c.lng, approx: true } : { lat: "", lng: "", approx: "" };
+}
+const RX_GEO_COLS = [
+  ["latitude", "Latitude of the place (WGS84 decimal degrees); blank if the place has no location"],
+  ["longitude", "Longitude of the place (WGS84 decimal degrees)"],
+  ["coord_approx", "true when the point is a campus center rather than the building itself"],
+];
+const geo = id => { const p = placeCoords(id); return { latitude: p.lat, longitude: p.lng, coord_approx: p.approx }; };
+
 const RX_MEDIA_COLS = [
   ["posted_at", "When the post or story was published (ISO timestamp)"],
   ["posted_date", "Local calendar date of posted_at"],
@@ -2450,6 +2450,7 @@ const RX_MEDIA_COLS = [
   ["urgent", "true if a red-flag symptom pattern was found"],
   ["extraction_confidence", "The NLP model's own confidence, 0 to 1"],
   ["extraction_method", "How the text was read (for example openai or keywords)"],
+  ...RX_GEO_COLS,
   ["is_demo", "true for example data"],
 ];
 
@@ -2476,6 +2477,7 @@ const RX_DATASETS = {
     ["recent_travel", "true if international travel was reported"],
     ["saw_provider", "true if the person saw a health care provider"],
     ["days_ill_at_report", "Days from onset to submission"],
+    ...RX_GEO_COLS,
     ["is_demo", "true for example data"],
   ] },
   wastewater: { file: "wastewater_samples", label: "Wastewater samples", cols: [
@@ -2486,8 +2488,8 @@ const RX_DATASETS = {
     ["site_name", "Readable site name"],
     ["site_campus", "Campus the site serves"],
     ["site_scope", "campus-wide, or the building(s) on that sewer line"],
-    ["site_lat", "Site latitude"],
-    ["site_lng", "Site longitude"],
+    ["latitude", "Sampling site latitude (WGS84)"],
+    ["longitude", "Sampling site longitude (WGS84)"],
     ["target_id", "Target id"],
     ["target_name", "Virus, bacterium or parasite measured"],
     ["target_category", "viral, bacterial or parasitic"],
@@ -2497,13 +2499,16 @@ const RX_DATASETS = {
     ["pmmov_normalized", "copies_per_l divided by pmmov_copies_per_l, which corrects for dilution; blank if no PMMoV"],
     ["is_demo", "true for example data"],
   ] },
-  genomics: { file: "sars2_lineages", label: "SARS-CoV-2 lineages", cols: [
+  genomics: { file: "lineages_and_clades", label: "Lineages and flu clades", cols: [
     ["sample_id", "Database id of the sequencing result"],
     ["sample_date", "Sample date (YYYY-MM-DD)"],
+    ["pathogen", "sars2 (SARS-CoV-2) or fluA (influenza A)"],
     ["site_id", "Sampling site id"],
     ["site_name", "Readable site name"],
     ["site_campus", "Campus the site serves"],
-    ["lineage", "Pango lineage name as uploaded"],
+    ["latitude", "Sampling site latitude (WGS84)"],
+    ["longitude", "Sampling site longitude (WGS84)"],
+    ["lineage", "Pango lineage (SARS-CoV-2) or Nextstrain clade/subclade (influenza) as uploaded"],
     ["share_reported", "Share of the sample as uploaded (a fraction)"],
     ["share_normalized", "share_reported rescaled so the sample's lineages add to 1"],
     ["effective_lineages", "Genetic diversity of the whole sample, e^H where H is the Shannon index (repeated on each row)"],
@@ -2522,7 +2527,7 @@ const RX_DATASETS = {
     ["outlet", "News outlet"],
     ["headline", "Public headline (kept only for infectious-disease stories)"],
     ["link", "Link to the story"],
-    ["region", "asu_campus, arizona or unknown"],
+    ["region", "asu_campus, arizona, elsewhere_us, outside_us or unknown"],
     ["case_count", "Number of cases stated in the story, if any"],
     ["report_type", "Kind of story (for example cases_or_outbreak)"],
     ["health_topic", "Topic of the story"],
@@ -2679,7 +2684,7 @@ function buildResearchData(raw, sel) {
         pathogen_category: r.c.category, classifier_confidence: r.c.confidence, urgent: !!r.c.urgent,
         symptoms: joinList(r.symptoms), max_temp_f: Number.isFinite(Number(r.maxTempF)) && r.maxTempF !== null ? Number(r.maxTempF) : "",
         severity: r.severity, close_contacts_sick: r.contacts, shared_meal: !!r.sharedMeal, recent_travel: !!r.travel,
-        saw_provider: !!r.sawProvider, days_ill_at_report: r.c.days, is_demo: !!r.demo,
+        saw_provider: !!r.sawProvider, days_ill_at_report: r.c.days, ...geo(r.residence), is_demo: !!r.demo,
       }));
   }
 
@@ -2698,19 +2703,20 @@ function buildResearchData(raw, sel) {
           sample_id: s.id, sample_date: s.date, sample_mmwr_week: mmwrLabel(s.date),
           site_id: s.site, site_name: site.name, site_campus: site.campus,
           site_scope: site.residences.length ? "building: " + site.residences.map(r => residenceName[r] || r).join("; ") : "campus-wide",
-          site_lat: site.lat ?? "", site_lng: site.lng ?? "",
+          latitude: site.lat ?? "", longitude: site.lng ?? "",
           target_id: s.target, target_name: t.name, target_category: t.category, linked_syndromes: t.syndromes.join(";"),
           copies_per_l: copies, pmmov_copies_per_l: pm > 0 ? pm : "", pmmov_normalized: pm > 0 ? copies / pm : "", is_demo: !!s.demo,
         };
       });
   }
 
-  // SARS-CoV-2 lineages (only when SARS-CoV-2's linked syndromes are selected)
-  if (sel.sources.has("genomics") && (!WW_TARGET.sars2 || targetOk("sars2"))) {
-    const valid = (raw.lineages || []).filter(d => d && DATE_RE.test(d.date || "") && inRange(d.date) && (sel.includeDemo || !d.demo));
+  // Lineages and flu clades (only when the virus's linked syndromes are selected)
+  if (sel.sources.has("genomics")) {
+    const valid = (raw.lineages || []).filter(d => d && DATE_RE.test(d.date || "") && inRange(d.date) && (sel.includeDemo || !d.demo)
+      && (!WW_TARGET[pathogenOf(d)] || targetOk(pathogenOf(d))));
     const known = valid.filter(d => WW_SITE[d.site]);
     out.skipped.genomics = valid.length - known.length;
-    newestPerKey(known.filter(d => siteOk(d.site)), d => d.site + "|" + d.date)
+    newestPerKey(known.filter(d => siteOk(d.site)), d => d.site + "|" + pathogenOf(d) + "|" + d.date)
       .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.site < b.site ? -1 : 1))
       .forEach(d => {
         const items = (Array.isArray(d.lineages) ? d.lineages : [])
@@ -2719,7 +2725,8 @@ function buildResearchData(raw, sel) {
         if (total <= 0) return;
         const effective = Math.exp(-items.reduce((n, x) => { const p = Number(x.share) / total; return n + p * Math.log(p); }, 0));
         items.sort((a, b) => Number(b.share) - Number(a.share)).forEach(x => out.genomics.push({
-          sample_id: d.id, sample_date: d.date, site_id: d.site, site_name: WW_SITE[d.site].name, site_campus: WW_SITE[d.site].campus,
+          sample_id: d.id, sample_date: d.date, pathogen: pathogenOf(d), site_id: d.site, site_name: WW_SITE[d.site].name, site_campus: WW_SITE[d.site].campus,
+          latitude: WW_SITE[d.site].lat ?? "", longitude: WW_SITE[d.site].lng ?? "",
           lineage: x.lineage, share_reported: Number(x.share), share_normalized: Number(x.share) / total,
           effective_lineages: Math.round(effective * 1000) / 1000, is_demo: !!d.demo,
         }));
@@ -2738,7 +2745,7 @@ function buildResearchData(raw, sel) {
         place_level: placeLevel(place), place_campus: placeCampus(place) || "", syndrome: m.c.syndrome, syndrome_name: synName(m.c.syndrome),
         pathogen_category: m.c.category, pathogen_named: m.pathogen && m.pathogen !== "none" ? m.pathogen : "none",
         symptoms: joinList(m.symptoms), urgent: !!m.c.urgent, extraction_confidence: Number.isFinite(Number(m.confidence)) ? Number(m.confidence) : "",
-        extraction_method: m.method || "", is_demo: !!m.demo,
+        extraction_method: m.method || "", ...geo(place), is_demo: !!m.demo,
       };
     };
     if (sel.sources.has("social")) out.social = media.filter(m => m.source !== "news").map(m => ({
@@ -2765,7 +2772,7 @@ function buildResearchData(raw, sel) {
   const order = SYNDROMES.map(s => s.id);
   out.summary = [...cells.values()].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : order.indexOf(a.syndrome) - order.indexOf(b.syndrome));
 
-  out.genomicsSkipped = sel.sources.has("genomics") && !!WW_TARGET.sars2 && !targetOk("sars2");
+  out.genomicsSkipped = sel.sources.has("genomics") && !!WW_TARGET.sars2 && !targetOk("sars2") && !!WW_TARGET.fluA && !targetOk("fluA");
   out.sel = sel; out.allSyn = allSyn; out.allPlaces = allPlaces; out.pulledAt = new Date().toISOString(); out.local = !!raw.local;
   out.targets = (window.WW_TARGETS || []).filter(t => targetOk(t.id)).map(t => t.name);
   return out;
@@ -2799,7 +2806,7 @@ function renderResearch() {
   if (r.skipped.wastewater) notes.push(`${r.skipped.wastewater} wastewater sample(s) were left out because their site or target isn't listed in wastewater-config.js.`);
   if (r.skipped.genomics) notes.push(`${r.skipped.genomics} lineage result(s) were left out because their site isn't listed in wastewater-config.js.`);
   if (r.genomicsSkipped)
-    notes.push("Lineage data was skipped: SARS-CoV-2 is linked to Influenza-like illness and Other respiratory, and neither is selected.");
+    notes.push("Lineage data was skipped: SARS-CoV-2 and influenza are linked to Influenza-like illness and Other respiratory, and neither is selected.");
   if (r.sel.sources.has("wastewater")) notes.push("Wastewater targets included: " + (r.targets.length ? r.targets.join(", ") : "none") + ".");
 
   const dl = keys.map(k => {
@@ -2821,10 +2828,12 @@ function renderResearch() {
       <div class="rx-dl">${dl}</div>
       <div class="rx-row">
         <button type="button" class="btn small" data-rx-dl="zip"${window.JSZip && total ? "" : " disabled"}>Download everything (.zip)</button>
+        <button type="button" class="btn ghost small" data-rx-dl="geojson"${total ? "" : " disabled"}>Map points for ArcGIS (.geojson)</button>
         <button type="button" class="btn ghost small" data-rx-dl="meta">Filters and definitions (.json)</button>
         ${window.JSZip ? "" : `<span class="muted">The ZIP library didn't load; download the files one at a time.</span>`}
       </div>
-      <p class="hint">The ZIP holds every CSV above, <span class="mono">data_dictionary.csv</span> (what each column means) and <span class="mono">query.json</span> (your exact filters, so the pull can be repeated and cited).</p>
+      <p class="hint">The ZIP holds every CSV above, <span class="mono">data_dictionary.csv</span> (what each column means), <span class="mono">query.json</span> (your exact filters, so the pull can be repeated and cited) and <span class="mono">map_points.geojson</span>.</p>
+      <p class="hint"><b>ArcGIS:</b> every CSV has <span class="mono">latitude</span> and <span class="mono">longitude</span> columns (WGS84), so ArcGIS Online can add it as a layer (Add &rarr; Add layer from file, then use those columns for the location). The GeoJSON file holds the same points in one layer; style or filter by its <span class="mono">layer</span> field. Points are building or campus centers, not where anyone lives exactly.</p>
     </div>
     <div class="panel">
       <div class="panel-head"><h3>Preview</h3>
@@ -2897,6 +2906,23 @@ function queryJson(keys) {
   }, null, 2);
 }
 
+// One GeoJSON FeatureCollection of every exported row that has coordinates, for ArcGIS
+// (Add layer from file in ArcGIS Online or Pro). "layer" says which file each point came from.
+// Lineage rows are left out (one point per lineage would stack many points on each site).
+function geojson(keys) {
+  const r = rx.result, features = [];
+  let skipped = 0;
+  keys.filter(k => !["summary", "genomics"].includes(k)).forEach(k => r[k].forEach(row => {
+    const lat = Number(row.latitude), lng = Number(row.longitude);
+    if (row.latitude === "" || !Number.isFinite(lat) || !Number.isFinite(lng)) { skipped++; return; }
+    features.push({ type: "Feature", geometry: { type: "Point", coordinates: [lng, lat] }, properties: { layer: RX_DATASETS[k].file, ...row } });
+  }));
+  return JSON.stringify({ type: "FeatureCollection", name: "campus_sentinel_points",
+    crs: { type: "name", properties: { name: "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+    note: skipped ? skipped + " row(s) had no location (for example 'at home / long commute') and are not included." : undefined,
+    features });
+}
+
 function saveBlob(name, blob) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = name;
@@ -2911,343 +2937,550 @@ async function downloadResearch(what) {
   const keys = RX_USED.filter(k => rxHas(r, k));
   const csvBlob = text => new Blob([text], { type: "text/csv;charset=utf-8" });
   if (what === "meta") return saveBlob(tag + "_query.json", new Blob([queryJson(keys)], { type: "application/json" }));
+  if (what === "geojson") return saveBlob(tag + "_map_points.geojson", new Blob([geojson(keys)], { type: "application/geo+json" }));
   if (what === "zip") {
     if (!window.JSZip) return;
     const zip = new JSZip();
     keys.forEach(k => zip.file(RX_DATASETS[k].file + ".csv", toCsv(k, r[k])));
     zip.file("data_dictionary.csv", dictionaryCsv(keys));
     zip.file("query.json", queryJson(keys));
+    zip.file("map_points.geojson", geojson(keys));
     return saveBlob(tag + ".zip", await zip.generateAsync({ type: "blob" }));
   }
   if (RX_DATASETS[what]) saveBlob(`${tag}_${RX_DATASETS[what].file}.csv`, csvBlob(toCsv(what, r[what])));
 }
 
+const PLAIN = { ili: "flu-like illness", resp: "colds and other respiratory illness", gi: "stomach illness", skin: "rashes", neuro: "meningitis-like illness", other: "general illness" };
+
 /* =====================================================================
-   6c. GUIDANCE
-   Who is looking (a user type plus a campus and, for residents, a hall)
-   decides which signals matter and what advice they get. The advice is NOT
-   written live by an AI. It is a playbook (PLAYBOOK below) that people wrote
-   from public health sources and can audit line by line. The code only
-   matches the playbook to the current signals:
-     1. work out how each signal relates to the user ("here", "campus", "elsewhere")
-     2. rate it "watch" or "alert" from the same signals the dashboard uses
-     3. pick the playbook entries that fit syndrome + role + relation + level
+   6c. CAMPUS PAGES AND AI GUIDANCE
+   Home: one tile per campus. Campus page: AI briefing, personal guidance,
+   map, and the live signals from every data stream.
+
+   The AI is the Python worker (worker/guidance.py), which calls the ASU AI
+   gateway. It writes one briefing per campus to "ai_guidance" every 30
+   minutes, and answers personal requests the page leaves in "ai_requests".
+   The API key never reaches the browser.
+
+   campusFacts() below builds the same numbered facts the worker builds
+   (worker/situation.py), so the page can show live signals, and so it can
+   build a rule-based version of the guidance from the same playbook when
+   the worker isn't running (offline demo, or the worker is switched off).
    ===================================================================== */
 
-const USER_TYPES = [
-  { id: "resident", name: "Resident",                      blurb: "I live in a residence hall",                  needsHall: true },
-  { id: "student",  name: "Student, not living in a hall", blurb: "I attend classes but live off campus or at home" },
-  { id: "faculty",  name: "Faculty or staff",              blurb: "I teach or work on campus" },
-  { id: "ra",       name: "Resident assistant",            blurb: "I support residents in a hall (residence life)", needsHall: true },
-  { id: "health",   name: "Health or public health staff", blurb: "I respond to illness on campus" },
-];
+const CC = window.CAMPUS_CONFIG;
+const CAMPUS_INFO = Object.fromEntries(CC.campuses.map(c => [c.id, c]));
+const PLACE_INFO = Object.fromEntries(CC.residences.map(r => [r.id, r]));
+const BRIEF_FRESH_H = 3;                  // an AI briefing older than this is replaced by the rules version
+const ASK_TIMEOUT_S = 25;                 // how long to wait for the worker to answer a personal request
+const ui = { campus: null, guidance: {}, playbook: null, facts: {}, map: null, layer: null, fitted: null };
+const LEVEL_WORD = { alert: "Outbreak signal", watch: "Watch", calm: "Calm" };
+const KIND_LABEL = { reports: "Symptom reports", wastewater: "Wastewater", genomics: "Sequencing", social: "Social posts", news: "News", lab: "Clinic lab" };
+const SETTING_NAMES = { everyone: "Everyone", residence: "Residence halls", dining: "Dining and shared kitchens", classes: "Classes",
+  gym: "Gym and sports", events: "Events and crowds", transit: "Commuting", clinical: "Clinical work" };
+const SETTING_ICON = { everyone: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0", residence: "M3 11l9-7 9 7M5 10v10h14V10",
+  dining: "M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M16 3c-2 2-2 6 0 8v10", classes: "M3 7l9-4 9 4-9 4-9-4zM7 9v5c3 2 7 2 10 0V9",
+  gym: "M4 9v6M8 7v10M16 7v10M20 9v6M8 12h8", events: "M12 3l2.5 5 5.5.8-4 3.9 1 5.5-5-2.6-5 2.6 1-5.5-4-3.9 5.5-.8z",
+  transit: "M6 4h12v11H6zM6 11h12M8 19l-2 2M16 19l2 2M9 15v.5M15 15v.5", clinical: "M10 3h4v7h7v4h-7v7h-4v-7H3v-4h7z" };
+const icon = s => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${SETTING_ICON[s] || SETTING_ICON.everyone}"/></svg>`;
 
-// Edit this so advice points to your real office. Leave phone and url blank if unknown.
-const HEALTH_CONTACT = { name: "your campus health services", phone: "", url: "" };
-
-const GD_SOURCES = {
-  cdcNoro:    { label: "CDC: How to prevent norovirus", url: "https://www.cdc.gov/norovirus/prevention/" },
-  mcNoro:     { label: "Maricopa County: Norovirus", url: "https://www.maricopa.gov/6593/Norovirus" },
-  cdcNoroHcp: { label: "CDC: Norovirus outbreak guidelines", url: "https://www.cdc.gov/infection-control/hcp/norovirus-guidelines/summary-recommendations.html" },
-  cdcResp:    { label: "CDC: Preventing spread of respiratory viruses when you're sick", url: "https://www.cdc.gov/respiratory-viruses/prevention/precautions-when-sick.html" },
-  cdcMening:  { label: "CDC: Meningococcal disease", url: "https://www.cdc.gov/meningococcal/about" },
-  mnCollege:  { label: "Minnesota Dept. of Health: Meningococcal disease, what college students need to know", url: "https://www.health.mn.gov/diseases/meningococcal/collegefact.html" },
-  flMen:      { label: "Florida Dept. of Health: Meningococcal disease", url: "https://www.floridahealth.gov/diseases-and-conditions/disease/meningococcal-disease/" },
-  cdcMeasles: { label: "CDC: Measles, what to do if you get sick or exposed", url: "https://www.cdc.gov/measles/if-sick-exposed/" },
-  cdcMeaslesHcp: { label: "CDC: Stay alert for measles cases", url: "https://www.cdc.gov/measles/hcp/clinical-overview/stay-alert-for-measles-cases.html" },
-  cdcMrsa:    { label: "CDC: MRSA in the community", url: "https://www.cdc.gov/mrsa/community/index.html" },
-  cdcHand:    { label: "CDC: Clean hands", url: "https://www.cdc.gov/clean-hands/about" },
-};
-
-const EVERYONE = "all", RELS_NEAR = ["here", "campus"], RELS_ALL = ["here", "campus", "elsewhere"];
-const TIER_RANK = { watch: 1, alert: 2 };
-const GD_KINDS = [["now", "Do now"], ["sick", "If you feel sick"], ["watch", "Watch for"], ["role", "For your role"]];
-
-// One entry = one piece of advice.
-//   syn: syndrome ids or "any"   roles: user type ids or "all"   rel: how close the signal is to the user
-//   tier: lowest level that shows it   kind: which heading it sits under
-//   src: keys of GD_SOURCES   review: true if the wording goes beyond its source and needs a health professional's check
-const PLAYBOOK = [
-  // ---------- Gastrointestinal (norovirus-type illness) ----------
-  { id: "gi-wash", syn: ["gi"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "now", src: ["cdcNoro", "mcNoro"],
-    text: "Wash your hands with soap and water, especially after the bathroom and before eating. Hand sanitizer does not work well against norovirus." },
-  { id: "gi-clean", syn: ["gi"], roles: ["resident", "ra"], rel: ["here"], tier: "watch", kind: "now", src: ["cdcNoro"],
-    text: "Clean up vomit or diarrhea right away. Disinfect toilets, faucets, doorknobs and other touched surfaces with a bleach-based cleaner or a product labeled for norovirus, and wash soiled laundry in hot water." },
-  { id: "gi-share", syn: ["gi"], roles: ["resident", "ra"], rel: ["here"], tier: "alert", kind: "now", src: ["cdcNoro"], review: true,
-    text: "Skip shared food and drinks in your hall for now, and avoid sharing utensils or cups." },
-  { id: "gi-sick", syn: ["gi"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "sick", src: ["cdcNoro", "mcNoro"],
-    text: "If you are vomiting or have diarrhea, stay home and away from others, and do not prepare food or care for others, until at least 48 hours after your symptoms stop. You can still pass it on for 2 weeks or more, so keep washing your hands." },
-  { id: "gi-fluids", syn: ["gi"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "sick", src: ["cdcNoro"], review: true,
-    text: "Sip fluids often. Get medical care if you cannot keep fluids down, feel dizzy when standing, pass very little urine, or see blood in your vomit or stool." },
-  { id: "gi-watch", syn: ["gi"], roles: EVERYONE, rel: ["here"], tier: "watch", kind: "watch", src: ["mcNoro"],
-    text: "Symptoms usually start 12 to 48 hours after exposure and last 1 to 3 days. If you may have been exposed, watch for symptoms over the next two days." },
-  { id: "gi-ra", syn: ["gi"], roles: ["ra"], rel: ["here"], tier: "watch", kind: "role", src: ["cdcNoro", "cdcNoroHcp"], review: true,
-    text: "Remind residents to wash with soap and water and to stay in their rooms, away from shared spaces and kitchens, while sick and for 48 hours after. Post handwashing reminders in bathrooms, ask custodial staff for extra disinfection of shared bathrooms, and tell residence life and {health} how many residents are affected." },
-  { id: "gi-fac", syn: ["gi"], roles: ["faculty"], rel: RELS_NEAR, tier: "watch", kind: "role", src: ["cdcNoro"], review: true,
-    text: "Allow students who are vomiting or have diarrhea to stay home without penalty. If you have these symptoms yourself, stay home until 48 hours after they stop." },
-  { id: "gi-health", syn: ["gi"], roles: ["health"], rel: RELS_ALL, tier: "watch", kind: "role", src: ["cdcNoroHcp", "mcNoro"], review: true,
-    text: "Treat this as a possible norovirus outbreak: confirm with testing where possible, interview cases for a shared meal, dining hall or event, check for shared bathrooms, and ask your local health department (Maricopa County for Tempe) whether and how to report it." },
-
-  // ---------- Influenza-like and other respiratory ----------
-  { id: "resp-vax", syn: ["ili", "resp"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "now", src: ["cdcResp"],
-    text: "Stay up to date on vaccines for flu and COVID-19, and RSV if you are eligible. Vaccines protect against serious illness." },
-  { id: "resp-prevent", syn: ["ili", "resp"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "now", src: ["cdcResp"],
-    text: "Wash your hands often, open windows or move outdoors when you can, and consider a well-fitting mask in crowded indoor spaces, especially around people at higher risk of severe illness." },
-  { id: "resp-sick", syn: ["ili", "resp"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "sick", src: ["cdcResp"],
-    text: "With a fever, cough, chills or body aches, stay home and away from others and test for COVID-19 and flu. You can go back to normal activities when, for at least 24 hours, your symptoms are improving overall and you have had no fever without fever-reducing medicine. Take extra precautions for the next 5 days." },
-  { id: "resp-treat", syn: ["ili", "resp"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "sick", src: ["cdcResp"],
-    text: "If you test positive, ask a health care provider about antiviral treatment, especially if you are at higher risk of severe illness." },
-  { id: "resp-ra", syn: ["ili", "resp"], roles: ["ra"], rel: ["here"], tier: "watch", kind: "role", src: ["cdcResp"], review: true,
-    text: "Encourage sick residents to stay in their rooms and wear a mask if they must be around others. Share where to get tested and vaccinated, and tell residence life and {health} if several residents are sick." },
-  { id: "resp-fac", syn: ["ili", "resp"], roles: ["faculty"], rel: RELS_NEAR, tier: "watch", kind: "role", src: ["cdcResp"], review: true,
-    text: "Make it easy for sick students to stay home, with flexible attendance and make-up work. If you are sick yourself, stay home until you have been fever-free for 24 hours and are improving." },
-  { id: "resp-health", syn: ["ili", "resp"], roles: ["health"], rel: RELS_ALL, tier: "watch", kind: "role", src: ["cdcResp"], review: true,
-    text: "Check the Wastewater and Genomics tabs to see which virus is rising (influenza A or SARS-CoV-2) and whether a new lineage is spreading. Aim testing and vaccine reminders at the affected places." },
-
-  // ---------- Meningitis-like (fever with stiff neck, severe headache, confusion) ----------
-  { id: "neuro-signs", syn: ["neuro"], roles: EVERYONE, rel: RELS_ALL, tier: "watch", kind: "now", src: ["cdcMening", "mnCollege"],
-    text: "Know the warning signs: sudden high fever with a severe headache and a stiff neck, confusion, sensitivity to light, or a rash. If you or a friend has them, get emergency care right away. Meningococcal disease can become serious within hours." },
-  { id: "neuro-share", syn: ["neuro"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "now", src: ["mnCollege"],
-    text: "Do not share drinks, utensils, cups, lip products, vapes or cigarettes, and wash your hands often." },
-  { id: "neuro-vax", syn: ["neuro"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "now", src: ["mnCollege"],
-    text: "Check that your meningococcal vaccine (MenACWY) is up to date. It is recommended for first-year students living in residence halls. Ask {health} or your provider whether MenB makes sense for you." },
-  { id: "neuro-sick", syn: ["neuro"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "sick", src: ["cdcMening", "mnCollege"], review: true,
-    text: "If you have these symptoms, go to an emergency room or urgent care now. Do not wait to see if they pass. Say you are worried about meningitis and tell them if you live in a residence hall." },
-  { id: "neuro-exposed", syn: ["neuro"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "watch", src: ["flMen"],
-    text: "If you have had close contact with someone diagnosed (a shared room, kissing, shared drinks), contact {health} or a health care provider immediately. Public health may advise preventive treatment." },
-  { id: "neuro-ra", syn: ["neuro"], roles: ["ra"], rel: ["here"], tier: "watch", kind: "role", src: ["cdcMening"], review: true,
-    text: "Tell residence life and {health} immediately about any resident with fever, severe headache, stiff neck or confusion. Do not wait for a diagnosis, and do not share the resident's name beyond those who need it." },
-  { id: "neuro-fac", syn: ["neuro"], roles: ["faculty"], rel: RELS_NEAR, tier: "watch", kind: "role", src: ["cdcMening"], review: true,
-    text: "If a student has fever with a severe headache, stiff neck or confusion, call emergency services. Do not wait for class to end." },
-  { id: "neuro-health", syn: ["neuro"], roles: ["health"], rel: RELS_ALL, tier: "watch", kind: "role", src: ["cdcMening", "flMen"], review: true,
-    text: "A single suspected case is time-critical. Notify your local health department immediately, identify close contacts, and do not wait for confirmation before acting." },
-
-  // ---------- Rash and skin ----------
-  { id: "skin-share", syn: ["skin"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "now", src: ["cdcMrsa"],
-    text: "Do not share towels, washcloths, razors or clothing, and wash laundry before others use it. Wash your hands often." },
-  { id: "skin-sore", syn: ["skin"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "sick", src: ["cdcMrsa"],
-    text: "Cover any red, swollen or draining skin sore with a clean, dry bandage and see a health care provider, especially if you also have a fever." },
-  { id: "skin-fever", syn: ["skin"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "sick", src: ["cdcMeasles"],
-    text: "If you have a rash with a fever, call {health} or your provider before you go in, so they can protect other people from exposure (measles is one reason). Stay home until you have been seen." },
-  { id: "skin-mmr", syn: ["skin"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "now", src: ["cdcMeasles"], review: true,
-    text: "Check that your MMR (measles) vaccination is up to date. Ask {health} if you are not sure." },
-  { id: "skin-ra", syn: ["skin"], roles: ["ra"], rel: ["here"], tier: "watch", kind: "role", src: ["cdcMrsa"], review: true,
-    text: "If a resident has a spreading rash or sores, ask them not to share bedding or towels and to see {health}. Tell residence life if several residents are affected." },
-  { id: "skin-fac", syn: ["skin"], roles: ["faculty"], rel: RELS_NEAR, tier: "watch", kind: "role", src: ["cdcMeasles"], review: true,
-    text: "If a student tells you about a rash with fever, suggest they call {health} before coming in." },
-  { id: "skin-health", syn: ["skin"], roles: ["health"], rel: RELS_ALL, tier: "watch", kind: "role", src: ["cdcMeaslesHcp", "cdcMrsa"], review: true,
-    text: "Rashes can be skin infections, scabies or measles. For anyone with fever plus rash, ask about vaccination and exposures, have them call ahead before visiting, and notify public health immediately if measles is suspected." },
-
-  // ---------- Other or unclear illness ----------
-  { id: "other-general", syn: ["other"], roles: EVERYONE, rel: RELS_NEAR, tier: "watch", kind: "now", src: ["cdcHand", "cdcResp"], review: true,
-    text: "Illness reports are up here, but the symptoms are too varied to point to one cause. Wash your hands, stay home when you are sick, and contact {health} if symptoms last more than a few days or get worse." },
-
-  // ---------- Any syndrome ----------
-  { id: "any-resident", syn: "any", roles: ["resident"], rel: ["here"], tier: "alert", kind: "role", src: [], review: true,
-    text: "A cluster has been detected in your hall. Report your own symptoms in the Report tab so health staff see the full picture, and let hallmates know to stay home when sick." },
-  { id: "any-ra", syn: "any", roles: ["ra"], rel: ["here"], tier: "alert", kind: "role", src: [], review: true,
-    text: "Keep a short, factual note of what you have seen and when, and share it with residence life and {health}. Avoid naming sick residents to others." },
-  { id: "any-health", syn: "any", roles: ["health"], rel: RELS_ALL, tier: "watch", kind: "role", src: [], review: true,
-    text: "Confirm with clinical information before acting on any single signal. Signals are strongest when symptom reports, wastewater, and posts or news all point to the same place and illness." },
-];
-
-// Always shown: general advice that does not depend on any signal.
-const PLAYBOOK_ALWAYS = [
-  { id: "a-urgent", urgent: true, src: ["cdcMening", "cdcNoro"], review: true,
-    text: "Get emergency care now (call 911 or go to the nearest emergency room) for trouble breathing, a stiff neck with fever, confusion, a severe headache, blood in vomit or stool, or dehydration you cannot fix: you cannot keep fluids down, you are dizzy when standing, or you are passing very little urine." },
-  { id: "a-hands", src: ["cdcHand"], text: "Wash your hands with soap and water for about 20 seconds, especially after using the bathroom and before eating." },
-  { id: "a-home", src: ["cdcResp", "cdcNoro"], text: "If you are sick, stay home and away from others. The sections above say how long, because it depends on the illness." },
-  { id: "a-vax", src: ["cdcResp", "mnCollege"], text: "Stay up to date on vaccines: flu and COVID-19 each season, RSV if you are eligible, and meningococcal (MenACWY) for first-year students living in residence halls." },
-  { id: "a-care", src: [], text: "Not sure what you have? Contact {health}. This page is not a diagnosis." },
-];
-
-const gd = { role: "", campus: "", residence: "" };
-
-function gdFill(text) {
-  const c = HEALTH_CONTACT;
-  return text.replace(/\{health\}/g, c.name + (c.phone ? " (" + c.phone + ")" : ""));
-}
-function gdSources(keys) {
-  if (!keys || !keys.length) return `<span class="gd-src">Source: Campus Sentinel method</span>`;
-  return `<span class="gd-src">Source: ${keys.map(k => `<a href="${GD_SOURCES[k].url}" target="_blank" rel="noopener noreferrer">${esc(GD_SOURCES[k].label)}</a>`).join("; ")}</span>`;
-}
-const gdHalls = campus => RESIDENCES.filter(g => g.campus === campus).flatMap(g => g.items);
-const gdNeedsHall = () => { const u = USER_TYPES.find(x => x.id === gd.role); return !!(u && u.needsHall && gdHalls(gd.campus).length); };
-
-function loadProfile() {
-  try {
-    const p = JSON.parse(localStorage.getItem("sentinel-profile") || "null");
-    if (!p) return;
-    if (USER_TYPES.some(u => u.id === p.role)) gd.role = p.role;
-    if (CAMPUSES.some(c => c.id === p.campus)) gd.campus = p.campus;
-    if (gd.campus && gdHalls(gd.campus).some(h => h[0] === p.residence)) gd.residence = p.residence;
-  } catch (e) { /* storage unavailable: start blank */ }
-}
-function saveProfile() { try { localStorage.setItem("sentinel-profile", JSON.stringify(gd)); } catch (e) {} }
-
-function buildGuidanceForm() {
-  loadProfile();
-  $("gdRoles").innerHTML = USER_TYPES.map(u =>
-    `<label class="gd-role"><input type="radio" name="gdRole" value="${u.id}"><span><b>${esc(u.name)}</b><small>${esc(u.blurb)}</small></span></label>`).join("");
-  $("gdCampus").innerHTML = `<option value="">Choose your campus</option>` + CAMPUSES.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
-  syncGuidanceForm();
-  $("gdRoles").addEventListener("change", e => { gd.role = e.target.value; syncGuidanceForm(); saveProfile(); renderGuidance(); });
-  $("gdCampus").addEventListener("change", e => { gd.campus = e.target.value; gd.residence = ""; syncGuidanceForm(); saveProfile(); renderGuidance(); });
-  $("gdRes").addEventListener("change", e => { gd.residence = e.target.value; saveProfile(); renderGuidance(); });
-  $("screen-dashboard").addEventListener("click", e => {
-    const b = e.target.closest("[data-gd-go]");
-    if (b) showScreen(b.dataset.gdGo);
+fetch("playbook.json?v=1").then(r => r.json()).then(p => { ui.playbook = p; renderCampusPages(); })
+  .catch(() => {           // playbook.json missing (or the page was opened as a file): guidance without advice entries
+    ui.playbook = { sources: {}, entries: [], always: [{ id: "a-hands", src: [], text: "Wash your hands often and stay home when you are sick." },
+      { id: "a-urgent", src: [], text: "For trouble breathing, a stiff neck with fever, confusion, or chest pain, call 911." },
+      { id: "a-home", src: [], text: "If you are sick, stay home and away from others." }], healthContact: { name: "ASU Health Services" } };
+    renderCampusPages();
   });
+
+function fillHealth(t) {
+  const c = (ui.playbook && ui.playbook.healthContact) || {};
+  return String(t || "").replace(/\{health\}/g, (c.name || "your campus health services") + (c.phone ? " (" + c.phone + ")" : ""));
 }
 
-function syncGuidanceForm() {
-  document.querySelectorAll("[name=gdRole]").forEach(r => { r.checked = r.value === gd.role; });
-  $("gdCampus").value = gd.campus;
-  const show = gdNeedsHall();
-  $("gdResWrap").hidden = !show;
-  if (show) {
-    $("gdRes").innerHTML = `<option value="">Not sure, or not listed</option>` + gdHalls(gd.campus).map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join("");
-    $("gdRes").value = gd.residence;
-  } else gd.residence = "";
+// ---------- Facts per campus (mirrors worker/situation.py) ----------
+const SMALL_COUNT = 3;
+function labByCampus() {               // only the built-in demo has lab data in the browser; live lab data stays private
+  if (!state.builtIn || !window.LAB_DEMO) return {};
+  const d = DemoData.lab(), since = addDays(todayStr(), -13), where = {}, seen = {};
+  d.patients.forEach(p => { where[p.id] = (PLACE_INFO[p.residence] || {}).campus; });
+  const actx = LabCore.analysisContext(d.results, d.patients);
+  d.results.filter(r => r.collected >= since && where[r.patientId]).forEach(r => {
+    const it = LabCore.interpret(r, actx);
+    if (it.level === "negative") return;
+    (it.pathogens || []).forEach(pg => {
+      const k = where[r.patientId], m = seen[k] = seen[k] || {};
+      (m[pg] = m[pg] || { syn: it.syndrome || null, ids: new Set() }).ids.add(r.patientId);
+    });
+  });
+  const out = {};
+  for (const k in seen) out[k] = Object.entries(seen[k]).map(([name, v]) => ({ name, syn: v.syn, n: v.ids.size })).sort((a, b) => b.n - a.n);
+  return out;
 }
 
-// How does a signal's place relate to this user?
-function gdRelation(place) {
-  if (gd.campus === "online") return "elsewhere";
-  const same = placeCampus(place) === gd.campus;
-  if (gd.role === "health") return same ? "here" : "elsewhere";
-  if (gd.residence && place === gd.residence) return "here";
-  return same ? "campus" : "elsewhere";
-}
-const gdTier = row => ((row.cl && row.cl.level === "alert") || (row.ww && row.ww.level === "alert") || row.sources >= 3) ? "alert" : "watch";
-
-function gdEvidence(row) {
-  const bits = [];
-  if (row.cl) bits.push(`${row.cl.count} symptom report${row.cl.count === 1 ? "" : "s"} this week${row.cl.rising ? ", rising" : ""}`);
-  if (row.ww) bits.push(`${WW_TARGET[row.ww.target].name} in wastewater, ${row.ww.ratioText}`);
-  if (row.posts) bits.push(`${row.posts} social post${row.posts === 1 ? "" : "s"}`);
-  if (row.stories) bits.push(`${row.stories} news ${row.stories === 1 ? "story" : "stories"}`);
-  return bits;
+function lineageShiftsAll() {
+  const out = [];
+  const keys = new Set(state.lineagesCampus.map(d => d.site + "|" + (d.pathogen || "sars2")));
+  keys.forEach(k => {
+    const [site, pathogen] = k.split("|");
+    const ch = biggestLineageChange(lineageSeries(site, pathogen, state.lineagesCampus));
+    if (ch) out.push({ site, pathogen, ...ch });
+  });
+  return out;
 }
 
-function gdPickActions(syndrome, relation, tier) {
-  return PLAYBOOK.filter(e => (e.syn === "any" || e.syn.includes(syndrome)) &&
-    (e.roles === EVERYONE || e.roles.includes(gd.role)) && e.rel.includes(relation) && TIER_RANK[tier] >= TIER_RANK[e.tier]);
+function campusFacts(cid, ctx) {
+  const ev = [], name = CAMPUS_INFO[cid].name;
+  const add = (kind, level, text, short, syndrome, place, link) => ev.push({ kind, level, text, short, syndrome: syndrome || null, place: place || "campus", link });
+  ctx.clusters.forEach(c => {
+    const inCampus = c.residenceId ? (PLACE_INFO[c.residenceId] || {}).campus === cid : c.campusId === cid;
+    if (!inCampus) return;
+    const where = c.residenceId ? residenceName[c.residenceId] : name + " campus (all places)";
+    const agree = (c.ww || []).length;
+    add("reports", c.level, `${c.count} anonymous reports of ${PLAIN[c.syndrome]} at ${where} in the last 7 days (${c.previous} the week before${c.rising ? ", rising" : ""}); most look ${c.category === "undetermined" ? "undetermined" : c.category}${c.sharedMeal ? `; ${c.sharedMeal} mention a shared meal` : ""}${agree ? "; wastewater on the same sewer line agrees" : ""}.`,
+      `${PLAIN[c.syndrome][0].toUpperCase() + PLAIN[c.syndrome].slice(1)} at ${where.replace(" (all places)", "")}`, c.syndrome, c.residenceId);
+  });
+  ctx.wwSignals.filter(s => s.level && WW_SITE[s.site].campus === cid).forEach(s => {
+    const site = WW_SITE[s.site], t = WW_TARGET[s.target];
+    const covers = site.residences.map(r => residenceName[r] || r).join(", ") || "the whole campus";
+    add("wastewater", s.level, `${t.name} in wastewater at ${site.name} (covers ${covers}) is ${s.ratioText} over the last 7 days compared with the 4 weeks before.`,
+      `${t.name} rising in wastewater (${site.residences.length ? covers : "campus sewer"})`, t.syndromes[0], site.residences.length === 1 ? site.residences[0] : null);
+  });
+  ctx.shifts.filter(sh => WW_SITE[sh.site] && WW_SITE[sh.site].campus === cid).forEach(sh => {
+    const flu = sh.pathogen !== "sars2", what = flu ? (WW_TARGET[sh.pathogen] || { name: sh.pathogen }).name + " clade" : "SARS-CoV-2 lineage";
+    add("genomics", sh.to >= 0.5 ? "watch" : "info", `Sequencing at ${WW_SITE[sh.site].name}: ${what} ${sh.lineage} rose from ${Math.round(100 * sh.from)}% to ${Math.round(100 * sh.to)}% of samples between ${sh.fromDate} and ${sh.toDate}.`,
+      `${what[0].toUpperCase() + what.slice(1)} ${sh.lineage} spreading`, "ili");
+  });
+  const since3 = Date.now() - 3 * 864e5, since7 = Date.now() - 7 * 864e5, posts = {};
+  ctx.socialAll.filter(m => m.isIllness && (m.campus || placeCampus(m.place)) === cid && new Date(m.postedAt) >= since3)
+    .forEach(m => { posts[m.c.syndrome] = (posts[m.c.syndrome] || 0) + 1; });
+  Object.entries(posts).sort((a, b) => b[1] - a[1]).filter(([, n]) => n >= 2).forEach(([syn, n]) =>
+    add("social", "info", `${n} social posts in the last 3 days describe ${PLAIN[syn]} on or near the ${name} campus (read by the NLP worker; not verified).`,
+      `${n} posts about ${PLAIN[syn]}`, syn));
+  ctx.newsAll.filter(m => m.isIllness && m.headline && (m.campus || placeCampus(m.place)) === cid && new Date(m.postedAt) >= since7)
+    .sort((a, b) => b.postedAt.localeCompare(a.postedAt)).slice(0, 3).forEach(m =>
+      add("news", "info", `News (${m.outlet || "local outlet"}, ${localDate(m.postedAt)}): "${String(m.headline).slice(0, 140)}".`,
+        String(m.headline).slice(0, 80), m.c.syndrome, residenceName[m.place] ? m.place : null, m.link));
+  (ctx.lab[cid] || []).slice(0, 3).forEach(x => add("lab", "info",
+    `Clinic lab results, last 14 days: ${x.name} found in ${x.n >= SMALL_COUNT ? x.n + " patients" : "fewer than 3 patients"} linked to this campus (counts only, no personal details).`,
+    `Lab: ${x.name}`, x.syn));
+  const order = { alert: 0, watch: 1, info: 2 };
+  ev.sort((a, b) => order[a.level] - order[b.level]);
+  ev.forEach((e, i) => { e.id = "E" + (i + 1); });
+  const level = ev.some(e => e.level === "alert") ? "alert" : ev.some(e => e.level === "watch") ? "watch" : "calm";
+  const reports7d = ctx.week.filter(r => (PLACE_INFO[r.residence] || {}).campus === cid || (r.campuses || []).includes(cid)).length;
+  return { campus: cid, name, level, evidence: ev, reports7d };
 }
 
-function gdCard(item) {
-  const { row, tier, relation } = item;
-  const syn = syndromeById[row.syndrome];
-  const place = mediaPlaceName(row.place);
-  const relText = { here: gd.role === "health" ? "on your campus" : "in your hall", campus: "on your campus", elsewhere: "other campus" }[relation];
-  const actions = gdPickActions(row.syndrome, relation, tier);
-  const groups = GD_KINDS.map(([kind, title]) => {
-    const list = actions.filter(a => a.kind === kind);
-    return list.length ? `<div class="gd-group"><h4>${title}</h4><ul class="gd-list">${list.map(a =>
-      `<li>${esc(gdFill(a.text))}${a.review ? ` <span class="pill watch-p" title="Draft: needs review by a health professional">draft</span>` : ""}${gdSources(a.src)}</li>`).join("")}</ul></div>` : "";
+// ---------- Rule-based guidance (mirrors worker/guidance.py; used when the AI worker isn't answering) ----------
+function retrieve(evidence, people = "all", settings = null, residence = null) {
+  const pb = ui.playbook, want = {}, tier = { watch: 1, alert: 2 };
+  evidence.forEach(e => {
+    if (!e.syndrome || !["alert", "watch"].includes(e.level)) return;
+    const rel = residence === null ? (e.place !== "campus" ? "here" : "campus") : (e.place === residence ? "here" : "campus");
+    const k = e.syndrome + "|" + rel;
+    want[k] = Math.max(want[k] || 0, e.level === "alert" ? 2 : 1);
+  });
+  const fluShift = evidence.some(e => e.kind === "genomics" && / clade /.test(e.text));
+  let chosen = pb.entries.filter(en => Object.entries(want).some(([k, lvl]) => {
+    const [syn, rel] = k.split("|");
+    if (!(en.syn[0] === "any" || en.syn.includes(syn))) return false;
+    if (!en.rel.includes(rel) || tier[en.tier] > lvl) return false;
+    if (people !== "all" && en.people !== "all" && !en.people.includes(people)) return false;
+    if (people === "all" && en.people !== "all" && en.kind === "role") return false;
+    if (settings && !en.settings.some(s => s === "everyone" || settings.includes(s))) return false;
+    return true;
+  })).filter(en => en.id !== "flu-drift" || fluShift);
+  if (fluShift && !chosen.some(en => en.id === "flu-drift")) chosen = chosen.concat(pb.entries.filter(en => en.id === "flu-drift"));
+  return chosen.concat(pb.always.map(a => ({ ...a, syn: ["any"], settings: ["everyone"], kind: "always" })));
+}
+const pbText = (entries, id) => fillHealth((entries.find(p => p.id === id) || { text: "" }).text);
+
+function rulesCampus(f) {
+  const entries = retrieve(f.evidence), ev = f.evidence;
+  const top = ev.find(e => e.level !== "info") || ev[0];
+  const settings = [], used = new Set();
+  Object.keys(SETTING_NAMES).forEach(s => {
+    const p = entries.find(p => p.kind !== "always" && p.settings.includes(s) && !used.has(p.id));
+    if (!p) return;
+    used.add(p.id);
+    settings.push({ setting: s, advice: fillHealth(p.text), playbook: [p.id],
+      evidence: ev.filter(e => p.syn[0] === "any" || p.syn.includes(e.syndrome)).map(e => e.id).slice(0, 3) });
+  });
+  if (!settings.length) settings.push({ setting: "everyone", advice: pbText(entries, "a-hands"), playbook: ["a-hands"], evidence: [] });
+  return { campus: f.campus, level: f.level, method: "rules", evidence: ev, entries,
+    headline: top ? ({ alert: "Outbreak signal: ", watch: "Watch: " }[top.level] || "") + top.short : `Nothing unusual on the ${f.name} campus`,
+    summary: top ? `${ev.filter(e => e.level !== "info").length} signal(s) need attention on this campus. Advice below is matched to them from CDC and health-department guidance.`
+      : "No clusters, wastewater rises or lineage shifts were found this week. Routine prevention is enough.",
+    happening: ev.slice(0, 4).map(e => ({ text: e.text, evidence: [e.id] })), settings: settings.slice(0, 6), care: pbText(entries, "a-urgent") };
+}
+
+function rulesPersonal(f, req) {
+  const settings = req.activities.concat(["resident", "ra"].includes(req.person) ? ["residence"] : []);
+  const entries = retrieve(f.evidence, req.person, settings, req.residence || "");
+  const want = new Set(settings), ev = f.evidence;
+  const mine = entries.filter(p => p.kind !== "always")
+    .sort((a, b) => (!a.settings.some(s => want.has(s))) - (!b.settings.some(s => want.has(s))) || (a.kind !== "now") - (b.kind !== "now"));
+  const near = ev.filter(e => e.place === req.residence);
+  let actions = mine.slice(0, 5).map(p => ({ text: fillHealth(p.text), setting: p.settings.find(s => want.has(s)) || p.settings[0],
+    playbook: [p.id], evidence: ev.filter(e => p.syn.includes(e.syndrome)).map(e => e.id).slice(0, 2) }));
+  if (!actions.length) actions = [{ text: pbText(entries, "a-hands"), setting: "everyone", playbook: ["a-hands"], evidence: [] }];
+  const cited = new Set(actions.flatMap(a => a.evidence));
+  return { method: "rules", entries, level: f.level,
+    headline: near.length ? "Something is going around where you live" : ev.some(e => e.level !== "info") ? "A few things to watch on your campus" : "Nothing unusual near you",
+    summary: near.length ? near[0].text : ev.length ? ev[0].text : "No clusters or wastewater rises were found on your campus this week.",
+    actions, watch_for: fillHealth((mine.find(p => ["watch", "sick"].includes(p.kind)) || entries.find(p => p.id === "a-home")).text),
+    care: pbText(entries, "a-urgent"), evidence: ev.filter(e => cited.has(e.id)) };
+}
+
+// Sources for a briefing: from the worker's document, or from the playbook entries the rules used.
+function sourcesOf(g) {
+  if (g.sources) return g.sources;
+  const keys = [];
+  const ids = (g.settings || g.actions || []).flatMap(s => s.playbook).concat("a-urgent");
+  ids.forEach(id => ((g.entries || []).find(p => p.id === id) || { src: [] }).src.forEach(k => { if (!keys.includes(k)) keys.push(k); }));
+  return keys.map(k => ({ key: k, ...ui.playbook.sources[k] }));
+}
+
+// ---------- Rendering ----------
+function campusContext() {
+  const reports = prepareReports(state.reports, true);              // campus pages always include example data
+  const today = todayStr(), wStart = addDays(today, -(WINDOW_DAYS - 1));
+  const clusters = detectClusters(reports);
+  const wwSignals = wastewaterSignals(state.wastewater.filter(s => s && DATE_RE.test(s.date || "")));
+  clusters.forEach(c => { c.ww = wwSignals.filter(sig => sig.level && wwMatches(sig, c)); });
+  state.lineagesCampus = (state.lineagesAll || []).filter(d => d && WW_SITE[d.site] && DATE_RE.test(d.date || ""));
+  const media = prepareMedia(state.media, () => true);
+  return { reports, week: reports.filter(r => r.onset >= wStart && r.onset <= today), clusters, wwSignals,
+    socialAll: media.filter(m => m.source !== "news"), newsAll: media.filter(m => m.source === "news"),
+    shifts: lineageShiftsAll(), lab: labByCampus() };
+}
+
+function freshDoc(cid) {
+  const d = ui.guidance[cid];
+  if (!d || state.builtIn) return null;
+  const at = new Date(d.checkedAt || d.generatedAt || 0).getTime();
+  return Date.now() - at < BRIEF_FRESH_H * 3600e3 ? d : null;
+}
+
+function renderCampusPages() {
+  if (!ui.playbook) return;
+  const ctx = campusContext();
+  CC.campuses.forEach(c => { ui.facts[c.id] = campusFacts(c.id, ctx); });
+  renderHome();
+  if (ui.campus) renderCampus(ui.campus);
+}
+
+function renderHome() {
+  const fs = CC.campuses.map(c => ui.facts[c.id]);
+  const worst = fs.find(f => f.level === "alert") || fs.find(f => f.level === "watch");
+  $("homeHeadline").textContent = !worst ? "All quiet across ASU campuses" : worst.level === "alert" ? `Outbreak signal on the ${worst.name} campus` : "A few things to watch";
+  $("campusTiles").innerHTML = fs.map(f => {
+    const doc = freshDoc(f.campus), top = f.evidence.find(e => e.level !== "info");
+    const line = doc ? doc.headline : top ? top.short : "Nothing unusual this week";
+    const n = f.evidence.filter(e => e.level !== "info").length;
+    return `<a class="tile level-${f.level}" href="#campus/${f.campus}">
+      <span class="tile-top"><span class="eyebrow">${esc(f.name)}</span><span class="status-pill s-${f.level}">${LEVEL_WORD[f.level]}</span></span>
+      <b class="tile-line">${esc(line)}</b>
+      <span class="muted">${f.reports7d} report${f.reports7d === 1 ? "" : "s"} this week · ${n} signal${n === 1 ? "" : "s"}${doc && doc.method === "openai" ? " · AI briefing" : ""}</span>
+      <span class="tile-go">Open campus &rarr;</span></a>`;
   }).join("");
-  const c = row.cl;
-  return `<article class="alert level-${tier}">
-    <div class="alert-top">
-      <h3>${esc(place)} · <span class="syn"><i class="sw" style="background:${syn.color}"></i>${syn.name}</span></h3>
-      <span class="toolbar" style="gap:6px"><span class="pill ${tier === "alert" ? "alert-p" : "watch-p"}">${tier}</span><span class="pill ok-p">${relText}</span></span>
-    </div>
-    <div class="meta">${gdEvidence(row).map(b => `<span>${esc(b)}</span>`).join("")}</div>
-    ${gd.role === "health" && c ? `<p>Likely pathogen type: <b>${categoryName[c.category] || "Undetermined"}</b> <span class="muted">(${c.categoryShare}% of reports)</span>${c.sharedMeal ? ` · ${c.sharedMeal} reported a shared meal` : ""}</p><div class="lookfor"><b>Look for:</b> ${c.lookFor}</div>` : ""}
-    ${groups || `<p class="muted">No specific steps for this signal yet. Follow the general advice below.</p>`}
-  </article>`;
 }
 
-function renderGuidance() {
-  const out = $("gdOut");
-  if (!out) return;
-  const user = USER_TYPES.find(u => u.id === gd.role);
-  const demoNote = state.showDemo ? `<span class="pill watch-p">includes example data</span>` : "";
-  const always = `
-    <div class="panel">
-      <div class="panel-head"><h3>Always</h3><span class="eyebrow">Applies to everyone</span></div>
-      ${PLAYBOOK_ALWAYS.filter(a => a.urgent).map(a => `<div class="gd-urgent"><b>Get emergency care for these.</b> ${esc(gdFill(a.text))}${gdSources(a.src)}</div>`).join("")}
-      <ul class="gd-list">${PLAYBOOK_ALWAYS.filter(a => !a.urgent).map(a => `<li>${esc(gdFill(a.text))}${gdSources(a.src)}</li>`).join("")}</ul>
-      <div class="rx-row"><button type="button" class="btn small" data-gd-go="report">Report my symptoms</button>
-        ${HEALTH_CONTACT.url ? `<a class="btn ghost small" href="${esc(HEALTH_CONTACT.url)}" target="_blank" rel="noopener noreferrer">Contact ${esc(HEALTH_CONTACT.name)}</a>` : ""}</div>
-    </div>`;
-  const audit = `
-    <details class="panel">
-      <summary><b>How this advice is chosen</b> <span class="muted">(playbook, for review)</span></summary>
-      <p class="muted">The app does not write advice with AI. It matches the current signals to the entries below, which people wrote from public health sources. Entries marked <b>draft</b> use wording that goes beyond the cited source and need review by campus health staff before real use. Dashboard signals decide the level: <b>alert</b> when a residence cluster or wastewater signal is at alert level, or three or more sources agree; otherwise <b>watch</b>.</p>
-      <div class="table-box"><table class="gd-audit"><thead><tr><th>ID</th><th>Who</th><th>When</th><th>Advice</th><th>Source</th><th>Status</th></tr></thead><tbody>
-        ${PLAYBOOK.map(e => `<tr><td class="mono">${e.id}</td><td>${e.roles === EVERYONE ? "Everyone" : e.roles.map(r => USER_TYPES.find(u => u.id === r).name).join(", ")}</td>
-          <td>${e.syn === "any" ? "Any illness" : e.syn.map(s => syndromeById[s].name).join(" / ")} · ${e.rel.length === 3 ? "anywhere" : e.rel.join(" or ")} · ${e.tier}+</td>
-          <td>${esc(gdFill(e.text))}</td><td>${e.src.length ? e.src.map(k => esc(GD_SOURCES[k].label)).join("; ") : "Campus Sentinel method"}</td><td>${e.review ? "draft" : "sourced"}</td></tr>`).join("")}
-      </tbody></table></div>
-    </details>`;
+const evChips = ids => !(ids || []).length ? "" : `<span class="ev-row" aria-label="Based on facts">` + ids.map(id => `<a href="#" class="ev-chip" data-ev="${esc(id)}" title="Show the fact this is based on">${esc(id.replace("E", ""))}</a>`).join("") + `</span>`;
+const srcLinks = list => list.map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}</a>`).join("; ");
+const minsAgo = iso => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.round(m / 60) + " h ago"; };
 
-  if (!user || !gd.campus) {
-    out.innerHTML = `<div class="quiet" style="background:var(--surface-2)"><b>Choose who you are and your campus</b> to see advice for your situation. The general advice below applies to everyone.</div>${always}${audit}`;
-    return;
+function renderCampus(cid) {
+  const f = ui.facts[cid], info = CAMPUS_INFO[cid];
+  if (!f) return;
+  $("cpName").textContent = info.name;
+  $("cpEyebrow").textContent = "Campus · last 7 days";
+  $("cpBlurb").textContent = info.blurb || "";
+  $("cpStatus").textContent = LEVEL_WORD[f.level];
+  $("cpStatus").className = "status-pill s-" + f.level;
+
+  // Briefing: the worker's AI document when it is recent, otherwise the rules version built here.
+  const doc = freshDoc(cid), g = doc || rulesCampus(f);
+  const ev = g.evidence || f.evidence;
+  const ai = g.method === "openai";
+  $("cpBriefTag").textContent = ai ? "AI briefing" : "Rule-based briefing";
+  $("cpBriefTag").className = "ai-tag" + (ai ? "" : " rules");
+  $("cpBriefTime").textContent = doc ? "Updated " + minsAgo(doc.generatedAt) : "Built just now";
+  $("cpBriefHeadline").textContent = g.headline;
+  $("cpBriefSummary").textContent = g.summary;
+  $("cpHappening").innerHTML = (g.happening || []).map(h => `<li>${esc(h.text)} ${evChips(h.evidence)}</li>`).join("");
+  $("cpSettings").innerHTML = (g.settings || []).map(s => `<div class="setting">
+      <span class="setting-name">${icon(s.setting)}${esc(SETTING_NAMES[s.setting] || s.setting)}</span><p>${esc(s.advice)}</p>${evChips(s.evidence)}</div>`).join("");
+  $("cpCare").innerHTML = `<b>Get care:</b> ${esc(g.care)}`;
+  const why = doc ? "" : ui.guidance[cid] && !state.builtIn
+    ? `The last AI briefing is more than ${BRIEF_FRESH_H} hours old, so this one was built by rules. `
+    : state.builtIn ? "Offline demo: no AI worker is connected, so this briefing was built by rules. "
+    : "The AI worker hasn't written a briefing for this campus yet (start it with: python sentinel_worker.py guide --every 30). ";
+  $("cpBriefHow").textContent = ai ? `How this was written (AI, ${g.model || "model"})` : "How this was written (rules)";
+  $("cpBriefFoot").innerHTML = `
+    <p class="hint">${ai ? `Written by an AI model (${esc(g.model || "")}) through the ASU AI gateway from the numbered facts below, using only the advice in our playbook of CDC and health-department guidance. A checker then dropped anything that cited a fact it wasn't given, used a number that isn't in the facts, or read like a diagnosis${(g.checks || []).length ? ` (${g.checks.length} item${g.checks.length === 1 ? "" : "s"} dropped this time)` : " (nothing was dropped this time)"}. The alert level is set by the rules, not by the AI.`
+      : `${why}The same facts and the same playbook are used, matched by syndrome and setting.`} Not medical advice.</p>
+    <ol class="facts">${ev.map(e => `<li id="fact-${esc(e.id)}"><span class="pill ${e.level === "alert" ? "alert-p" : e.level === "watch" ? "watch-p" : "plain-p"}">${esc(KIND_LABEL[e.kind] || e.kind)}</span> ${esc(e.text)}${e.link ? ` <a href="${esc(e.link)}" target="_blank" rel="noopener noreferrer">story</a>` : ""}</li>`).join("") || "<li>No unusual signals this week.</li>"}</ol>
+    <p class="hint"><b>Sources:</b> ${srcLinks(sourcesOf(g)) || "general prevention guidance"}</p>`;
+
+  // Signals list and KPIs (always live)
+  const k = kind => f.evidence.filter(e => e.kind === kind).length;
+  $("cpKpis").innerHTML = [
+    kpi("Reports, 7 days", f.reports7d, `<span class="muted">anonymous</span>`),
+    kpi("Clusters", k("reports"), `<span class="muted">${f.evidence.filter(e => e.kind === "reports" && e.level === "alert").length} at alert level</span>`),
+    kpi("Wastewater rises", k("wastewater"), `<span class="muted">vs prior 4 weeks</span>`),
+    kpi("Lineage shifts", k("genomics"), `<span class="muted">SARS-CoV-2 and flu</span>`),
+  ].join("");
+  const labNote = !state.builtIn && doc && (doc.evidence || []).some(e => e.kind === "lab")
+    ? doc.evidence.filter(e => e.kind === "lab").map(e => `<li class="sig"><span class="pill plain-p">Clinic lab</span><span>${esc(e.text)} <span class="muted">(from the AI worker, ${minsAgo(doc.generatedAt)})</span></span></li>`).join("") : "";
+  $("cpSignals").innerHTML = f.evidence.map(e => `<li class="sig"><span class="pill ${e.level === "alert" ? "alert-p" : e.level === "watch" ? "watch-p" : "plain-p"}">${esc(KIND_LABEL[e.kind])}</span>
+      <span>${esc(e.text)}${e.link ? ` <a href="${esc(e.link)}" target="_blank" rel="noopener noreferrer">Read the story</a>` : ""}</span></li>`).join("") + labNote
+    || `<li class="quiet"><b>All quiet.</b> No clusters, wastewater rises, lineage shifts or posts on this campus this week.</li>`;
+  renderCampusMap(cid, f);
+  buildAskForm(cid);
+}
+
+// Evidence chips open the facts list and highlight the fact.
+document.addEventListener("click", e => {
+  const a = e.target.closest(".ev-chip");
+  if (!a) return;
+  e.preventDefault();
+  const box = a.closest("#cpAnswer") ? $("cpAnswer") : $("cpBrief");
+  const det = box.querySelector("details");
+  if (det) det.open = true;
+  const li = box.querySelector(`[id="fact-${a.dataset.ev}"]`);
+  if (li) { li.scrollIntoView({ behavior: "smooth", block: "center" }); li.classList.add("flash"); setTimeout(() => li.classList.remove("flash"), 1600); }
+});
+
+// ---------- Campus map ----------
+function renderCampusMap(cid, f) {
+  if (!window.L) { $("cpMap").innerHTML = `<p class="muted" style="padding:12px">The map couldn't load (it needs an internet connection).</p>`; return; }
+  if (!ui.map) {
+    ui.map = L.map("cpMap", { scrollWheelZoom: false });
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(ui.map);
+    ui.layer = L.layerGroup().addTo(ui.map);
   }
-
-  const rows = (state.agreement || []).filter(r => r.cl || r.ww || r.stories > 0 || r.posts >= 3)
-    .map(row => ({ row, tier: gdTier(row), relation: gdRelation(row.place) }));
-  const order = (a, b) => (b.tier === "alert") - (a.tier === "alert") || (b.relation === "here") - (a.relation === "here") ||
-    b.row.sources - a.row.sources || b.row.strength - a.row.strength;
-  const primary = rows.filter(r => gd.role === "health" || r.relation !== "elsewhere").sort(order);
-  const other = gd.role === "health" ? [] : rows.filter(r => r.relation === "elsewhere").sort(order);
-
-  const where = gd.residence ? residenceName[gd.residence] : (gd.campus === "online" ? "online" : campusName[gd.campus] + " campus");
-  const top = primary[0];
-  const banner = !primary.length
-    ? `<div class="quiet"><b>All quiet${gd.campus === "online" ? "" : " near " + esc(where)}.</b> No illness signals match your location right now. ${demoNote}</div>`
-    : `<div class="${top.tier === "alert" ? "gd-urgent" : "rx-note"}"><b>${top.tier === "alert" ? "Alert" : "Watch"}: ${primary.length} signal${primary.length === 1 ? "" : "s"} for ${esc(user.name.toLowerCase())}${gd.campus === "online" ? "" : " at " + esc(where)}.</b> Steps are below, with the evidence behind each. ${demoNote}</div>`;
-  const onlineNote = gd.campus === "online" ? `<p class="rx-note">You chose Online only, so on-campus signals do not affect you directly. The general advice below still applies.</p>` : "";
-  const hallHint = (user.needsHall && gdHalls(gd.campus).length && !gd.residence) ? `<p class="rx-note">Pick your residence hall above to see alerts for your building.</p>` : "";
-  const awareness = other.length ? `
-    <details class="panel"><summary><b>Elsewhere on other campuses</b> <span class="muted">(${other.length}, awareness only)</span></summary>
-      <ul class="gd-list">${other.map(({ row, tier }) => `<li><span class="pill ${tier === "alert" ? "alert-p" : "watch-p"}">${tier}</span> ${esc(mediaPlaceName(row.place))} · ${syndromeById[row.syndrome].name}: ${esc(gdEvidence(row).join("; "))}</li>`).join("")}</ul>
-      <p class="hint">No action is needed beyond the usual precautions unless you travel there.</p></details>` : "";
-
-  out.innerHTML = banner + onlineNote + hallHint + primary.map(gdCard).join("") + awareness + always + audit;
+  ui.layer.clearLayers();
+  const colors = { alert: tokenColor("--alert"), watch: tokenColor("--watch"), calm: tokenColor("--ok"), info: tokenColor("--ok") };
+  const rank = { calm: 0, info: 0, watch: 1, alert: 2 };
+  const ctxWeek = prepareReports(state.reports, true).filter(r => r.onset >= addDays(todayStr(), -6));
+  CC.residences.filter(r => r.campus === cid && !r.approx && Number.isFinite(r.lat)).forEach(r => {
+    const here = f.evidence.filter(e => e.place === r.id && e.kind === "reports");
+    const lvl = here.reduce((w, e) => rank[e.level] > rank[w] ? e.level : w, "calm");
+    const n = ctxWeek.filter(x => x.residence === r.id).length;
+    L.circleMarker([r.lat, r.lng], { radius: 7 + Math.min(10, n), color: "#FFFFFF", weight: 2, fillColor: colors[lvl], fillOpacity: 0.9 })
+      .bindTooltip(esc(r.name))
+      .bindPopup(`<b>${esc(r.name)}</b><br>${n} report${n === 1 ? "" : "s"} this week${here.length ? `<ul>${here.map(e => `<li>${esc(e.text)}</li>`).join("")}</ul>` : "<br>No cluster"}`)
+      .addTo(ui.layer);
+  });
+  (window.WW_SITES || []).filter(s => s.campus === cid && Number.isFinite(s.lat)).forEach(s => {
+    const sigs = f.evidence.filter(e => e.kind === "wastewater" && e.text.includes(s.name));
+    const lvl = sigs.reduce((w, e) => rank[e.level] > rank[w] ? e.level : w, "calm");
+    L.marker([s.lat, s.lng], { icon: L.divIcon({ className: "", html: `<span class="ww-sq" style="background:${colors[lvl]}"></span>`, iconSize: [16, 16], iconAnchor: [8, 8] }) })
+      .bindTooltip(esc(s.name))
+      .bindPopup(`<b>${esc(s.name)}</b><br><span style="color:#5E5459">${s.residences.length ? "Building sewer line" : "Campus sewer"}</span><ul>${sigs.map(e => `<li>${esc(e.text)}</li>`).join("") || "<li>All targets near baseline</li>"}</ul>`)
+      .addTo(ui.layer);
+  });
+  fitCampusMap(cid);
 }
+function fitCampusMap(cid) {
+  if (!ui.map || !$("cpMap").offsetWidth) return;
+  ui.map.invalidateSize();
+  if (ui.fitted === cid) return;
+  const c = CAMPUS_INFO[cid];
+  ui.map.setView([c.lat, c.lng], c.zoom || 15);
+  ui.fitted = cid;
+}
+
+// ---------- Personal guidance ----------
+function loadProfile() { try { return JSON.parse(localStorage.getItem("sentinel-profile") || "{}"); } catch (e) { return {}; } }
+function saveProfile(p) { try { localStorage.setItem("sentinel-profile", JSON.stringify(p)); } catch (e) { /* storage blocked */ } }
+
+function buildAskForm(cid) {
+  if ($("cpMine").dataset.campus === cid) return;          // keep what the person already picked
+  $("cpMine").dataset.campus = cid;
+  const p = loadProfile();
+  $("cpPerson").innerHTML = CC.people.map(x => `<label class="chip-toggle"><input type="radio" name="cpPerson" value="${x.id}"${(p.person || "resident") === x.id ? " checked" : ""}><span>${esc(x.name)}</span></label>`).join("");
+  const homes = CC.residences.filter(r => r.campus === cid);
+  $("cpHome").innerHTML = `<option value="">Prefer not to say</option>` + homes.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join("") + `<option value="off-home">At home / long commute</option>`;
+  $("cpHome").value = (p.homes || {})[cid] || "";
+  $("cpActs").innerHTML = CC.activities.map(a => `<label class="chip-toggle"><input type="checkbox" name="cpAct" value="${a.id}"${(p.acts || ["classes", "dining"]).includes(a.id) ? " checked" : ""}><span>${esc(a.name)}</span></label>`).join("");
+  $("cpAnswer").hidden = true; $("cpAskNote").textContent = "";
+}
+
+function readAsk() {
+  const person = (document.querySelector('input[name="cpPerson"]:checked') || {}).value || "student";
+  const activities = [...document.querySelectorAll('input[name="cpAct"]:checked')].map(i => i.value);
+  const residence = $("cpHome").value || null;
+  const p = loadProfile(); p.person = person; p.acts = activities; p.homes = { ...(p.homes || {}), [ui.campus]: residence || "" }; saveProfile(p);
+  return { campus: ui.campus, residence, person, activities };
+}
+
+let askSeq = 0;
+async function askGuidance() {
+  const req = readAsk(), f = ui.facts[req.campus], my = ++askSeq;
+  const local = why => { if (my === askSeq) showAnswer(rulesPersonal(f, req), f, { why }); };
+  $("cpAsk").disabled = true;
+  try {
+    if (!state.db || state.builtIn) return local("Offline demo: no AI worker is connected, so this was built by rules from the same playbook.");
+    $("cpAskNote").textContent = "Asking the AI…";
+    const t0 = Date.now();
+    let ref;
+    try { ref = await state.db.collection("ai_requests").add({ ...req, residence: req.residence || "", createdAt: new Date().toISOString(), status: "new" }); }
+    catch (err) { return local("The request couldn't be sent (" + (err.code || "error") + "), so this was built by rules."); }
+    await new Promise(resolve => {
+      let unsub = () => {};
+      const timer = setTimeout(() => { unsub(); local(`The AI worker didn't answer within ${ASK_TIMEOUT_S} seconds (is it running?), so this was built by rules.`); resolve(); }, ASK_TIMEOUT_S * 1000);
+      unsub = ref.onSnapshot(s => {
+        const d = s.data() || {};
+        if (d.status === "done" && d.answer) {
+          clearTimeout(timer); unsub();
+          if (my === askSeq) showAnswer(d.answer, f, { secs: (Date.now() - t0) / 1000 });
+          resolve();
+        } else if (d.status === "error" || d.status === "expired") {
+          clearTimeout(timer); unsub(); local("The AI worker couldn't answer, so this was built by rules."); resolve();
+        }
+      }, () => { clearTimeout(timer); local("The answer couldn't be read, so this was built by rules."); resolve(); });
+    });
+  } finally { $("cpAsk").disabled = false; }
+}
+$("cpAsk").addEventListener("click", askGuidance);
+
+function showAnswer(a, f, { secs, why } = {}) {
+  const ai = a.method === "openai", ev = a.evidence || [];
+  $("cpAskNote").textContent = ai ? `Answered by the AI in ${secs.toFixed(1)} s` : "";
+  $("cpAnswer").innerHTML = `<div class="answer">
+      <span class="ai-tag${ai ? "" : " rules"}">${ai ? "AI guidance" : "Rule-based guidance"}</span>
+      <h3>${esc(a.headline)}</h3><p>${esc(a.summary)}</p>
+      <ol class="actions">${(a.actions || []).map(x => `<li><span class="setting-name">${icon(x.setting)}${esc(SETTING_NAMES[x.setting] || "")}</span><span>${esc(x.text)} ${evChips(x.evidence)}</span></li>`).join("")}</ol>
+      <p><b>Watch for:</b> ${esc(a.watch_for)}</p>
+      <p class="care"><b>Get care:</b> ${esc(a.care)}</p>
+      <details class="brief-foot"><summary>How this was written</summary>
+        <p class="hint">${ai ? `Written by ${esc(a.model || "an AI model")} through the ASU AI gateway from this campus's facts, using only playbook advice; checked the same way as the campus briefing${(a.checks || []).length ? ` (${a.checks.length} item${a.checks.length === 1 ? "" : "s"} dropped)` : ""}.` : esc(why || "")} Not medical advice.</p>
+        <ol class="facts">${ev.map(e => `<li id="fact-${esc(e.id)}">${esc(e.text)}</li>`).join("") || "<li>No campus signals were needed for this answer.</li>"}</ol>
+        <p class="hint"><b>Sources:</b> ${srcLinks(sourcesOf(a)) || "general prevention guidance"}</p></details></div>`;
+  $("cpAnswer").hidden = false;
+}
+
+// ---------- AI briefings from the worker ----------
+function subscribeGuidance() {
+  state.db.collection("ai_guidance").onSnapshot(snap => {
+    ui.guidance = {};
+    snap.docs.forEach(d => { ui.guidance[d.id] = d.data(); });
+    renderCampusPages();
+  }, () => { /* rules not published yet: the rules version is shown */ });
+}
+
 
 /* =====================================================================
-   7. STARTUP — tabs, then form, then data
+   6d. FOLLOW-UP EMAIL (optional, after a report)
+   The report itself stays anonymous. If the person chooses, a SEPARATE
+   document goes to the private "followups" collection with their email,
+   the illness type, campus and onset date. Health staff see it on
+   followups.html and can email a link (followup.html?id=…) where the
+   person adds what they were diagnosed with or what a test showed.
+   Those answers are compared with the classifier's labels.
    ===================================================================== */
 
-const SUBS = ["overview", "guidance", "symptoms", "wastewater", "genomics", "social", "research", "demo"];
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[A-Za-z]{2,}$/;
+const FOLLOWUP_DEMO_KEY = "sentinel-followups";       // built-in demo: kept in this browser tab only
 
-// Switch dashboard sub-tab; also remembered, and reachable by link (e.g. …/#wastewater).
+function followupHtml() {
+  return `<div class="followup" id="fuBox">
+      <span class="eyebrow">Optional</span>
+      <b>Want ASU Health Services to check in with you?</b>
+      <p class="muted">Leave an email and they can follow up in a few days to ask how you are, and what you were diagnosed with or what a test showed. That helps check how well this app recognizes illnesses. Your report above stays anonymous: the email is stored separately, with only the illness type, campus and start date.</p>
+      <label class="field">Email<input type="email" id="fuEmail" autocomplete="email" placeholder="you@asu.edu" maxlength="254"></label>
+      <label class="check"><input type="checkbox" id="fuOk"> Health services may email me about this illness. I can ignore the email.</label>
+      <div class="toolbar"><button class="btn small" type="button" id="fuSend">Send to health services</button><span class="muted" id="fuNote" role="status"></span></div>
+    </div>`;
+}
+
+function wireFollowup(report, c) {
+  $("fuSend").onclick = async () => {
+    const email = $("fuEmail").value.trim();
+    if (!EMAIL_RE.test(email)) { $("fuNote").textContent = "Check the email address."; return; }
+    if (!$("fuOk").checked) { $("fuNote").textContent = "Check the box to agree to an email."; return; }
+    const doc = { email: email.toLowerCase(), syndrome: c.syndrome, category: c.category,
+      campus: (PLACE_INFO[report.residence] || {}).campus || (report.campuses || []).find(x => x !== "online") || "online",
+      onset: report.onset, consent: true, createdAt: new Date().toISOString(), status: "new" };
+    $("fuSend").disabled = true; $("fuNote").textContent = "Sending…";
+    try {
+      if (state.db && !state.builtIn) await state.db.collection("followups").add(doc);
+      else {
+        let list = [];
+        try { list = JSON.parse(sessionStorage.getItem(FOLLOWUP_DEMO_KEY) || "[]"); } catch (e) { /* ignore */ }
+        list.push({ id: "demo-fu-" + Date.now(), ...doc, demo: true });
+        try { sessionStorage.setItem(FOLLOWUP_DEMO_KEY, JSON.stringify(list)); } catch (e) { /* private mode */ }
+      }
+      $("fuBox").innerHTML = `<b>Thanks.</b><p class="muted">Health services can now follow up by email. Watch for a message with a short link to tell them what you were diagnosed with.${state.db && !state.builtIn ? "" : " (Offline demo: saved in this browser tab only; open the staff Follow-ups page to see it.)"}</p>`;
+    } catch (err) {
+      $("fuSend").disabled = false;
+      $("fuNote").textContent = err && err.code === "permission-denied"
+        ? "The database refused it. Publish the updated firestore.rules (see README)." : "It didn't send. Check your connection and try again.";
+    }
+  };
+}
+
+
+/* =====================================================================
+   7. STARTUP: pages, roles, then data
+   Pages are chosen by the address: #home (your role's home page), #report,
+   #method, #live, #start. The researcher's tabs also open by address
+   (e.g. #wastewater).
+   ===================================================================== */
+
+const SUBS = ["overview", "symptoms", "wastewater", "genomics", "social", "research"];
+
+// Data page tab; also remembered.
 function showSub(name) {
   if (!SUBS.includes(name)) name = "overview";
-  if ($("screen-dashboard").hidden) showScreen("dashboard", true);
   document.querySelectorAll("[data-subpanel]").forEach(p => { p.hidden = p.dataset.subpanel !== name; });
   document.querySelectorAll("[data-sub]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.sub === name)));
-  try { localStorage.setItem("sentinel-sub", name); } catch (e) {}
+  try { localStorage.setItem("sentinel-sub", name); } catch (e) { /* storage blocked */ }
   const active = document.querySelector(`[data-sub="${name}"]`);
   if (active) active.scrollIntoView({ block: "nearest", inline: "nearest" });
   if (name === "wastewater" && wwMap) setTimeout(() => { wwMap.invalidateSize(); fitWastewaterMap(); }, 0);
 }
 document.querySelectorAll("[data-sub]").forEach(b => b.addEventListener("click", () => { showSub(b.dataset.sub); window.scrollTo(0, 0); }));
 
-function showScreen(name, keepSub) {
-  document.querySelectorAll("[data-screen]").forEach(s => { s.hidden = s.dataset.screen !== name; });
-  document.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
-  try { localStorage.setItem("sentinel-tab", name); } catch (e) {}
-  window.scrollTo(0, 0);
-  if (name === "dashboard" && wwMap) setTimeout(() => { wwMap.invalidateSize(); fitWastewaterMap(); }, 0);
-  if (name === "dashboard" && !keepSub) {
+function showScreen(name) {
+  document.querySelectorAll("section[data-screen]").forEach(s => { s.hidden = s.dataset.screen !== name; });
+  document.body.dataset.view = name;             // e.g. hides the data notice on the report page
+  const nav = name === "report" ? "report" : name === "data" ? "data" : ["home", "campus"].includes(name) ? "home" : null;
+  document.querySelectorAll("[data-nav]").forEach(a => { if (a.dataset.nav === nav) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  if (name === "data") {
     let sub = "overview";
-    try { sub = localStorage.getItem("sentinel-sub") || "overview"; } catch (e) {}
+    try { sub = localStorage.getItem("sentinel-sub") || "overview"; } catch (e) { /* storage blocked */ }
     showSub(sub);
   }
 }
-document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => showScreen(b.dataset.tab)));
+
+// Which page to show, from the address: #home, #campus/tempe, #report, #data (or a data tab
+// such as #wastewater), #method, #live. Old links (#start, #demo-…) open the home page.
+function route() {
+  const h = (location.hash || "#home").slice(1);
+  const cp = h.match(/^campus\/([a-z]+)$/);
+  if (cp && CAMPUS_INFO[cp[1]]) {
+    ui.campus = cp[1];
+    showScreen("campus");
+    renderCampus(ui.campus);
+    setTimeout(() => fitCampusMap(ui.campus), 0);     // the map needs its size, which it has only once visible
+  } else if (["report", "method", "live", "data"].includes(h)) showScreen(h);
+  else if (SUBS.includes(h)) { showScreen("data"); showSub(h); }
+  else showScreen("home");
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", route);
+
 document.querySelectorAll("[data-range]").forEach(b => b.addEventListener("click", () => {
   state.mediaRange = b.dataset.range;
-  try { localStorage.setItem("sentinel-media-range", state.mediaRange); } catch (e) {}
+  try { localStorage.setItem("sentinel-media-range", state.mediaRange); } catch (e) { /* storage blocked */ }
   renderDashboard();
 }));
 $("showDemo").addEventListener("change", e => { state.showDemo = e.target.checked; renderDashboard(); });
-setInterval(() => { if (!$("screen-dashboard").hidden) renderDashboard(); }, 60000);   // keep the live chart's time window moving
+setInterval(() => { renderDashboard(); }, 60000);   // keep time windows moving
 $("lineageSite").addEventListener("change", e => { state.lineageSite = e.target.value; renderGenomics(); });
 
 const wk = mmwrWeek(todayStr());
@@ -3255,20 +3488,14 @@ $("mmwr").textContent = `MMWR week ${wk.week}, ${wk.year}`;
 
 buildForm();
 buildResearchForm();
-buildGuidanceForm();
 renderRules();
 renderQR();
-renderDashboard();
 
-// Open the tab from the link (#dashboard) or the one used last time.
-let startTab = (location.hash || "").slice(1);
-if (SUBS.includes(startTab)) { showScreen("dashboard", true); showSub(startTab); startTab = null; }
-else if (!["report", "dashboard", "method"].includes(startTab)) {
-  try { startTab = localStorage.getItem("sentinel-tab") || "report"; } catch (e) { startTab = "report"; }
-}
-if (startTab !== null) showScreen(["report", "dashboard", "method"].includes(startTab) ? startTab : "report");
+document.querySelectorAll("[data-pathogen]").forEach(b => b.addEventListener("click", () => { state.lineagePathogen = b.dataset.pathogen; renderGenomics(); }));
 
+Session.init();          // connects to Firebase (no sign-in on this page)
 connectDatabase();
+route();
 </script>
 </body>
 </html>

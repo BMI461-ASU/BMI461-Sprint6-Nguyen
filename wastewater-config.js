@@ -31,3 +31,9 @@ window.WW_SITES = [
 // Any other lineage in the data is counted as "Other". The example data uses these names.
 // Replace with the lineages your lab's Freyja results report.
 window.WW_LINEAGES = ["LP.8.1", "XFG", "NB.1.8.1", "XEC"];
+
+// Influenza A(H3N2) clades shown by name in the genomics panel (flu sequencing of wastewater, or of
+// clinic samples), in color order (up to 5). Lineage rows with pathogen "fluA" use these names.
+// Subclade K (J.2.4.1) is the drifted H3N2 branch that spread in the 2025-26 season; J.2 is the
+// vaccine-like parent. Replace with the clades your lab's Nextclade or Freyja results report.
+window.WW_FLU_CLADES = ["K", "J.2", "J.2.3", "J.2.2"];
